@@ -24,8 +24,10 @@ protocol GarminCommandProcessing {
     /// Read fresh at every check.
     var commandSettings: GarminWatchSettings { get }
     /// Throws `SmartwatchActionError`; `.deliveryFailed` is the only one that may mean the pump was asked.
-    func deliverBolus(_ units: Double) async throws -> Double
-    func addCarbEntry(_ grams: Double, date: Date) async throws -> Double
+    /// `request` is the watch command the bolus is for; the host keeps it with the dose.
+    func deliverBolus(_ units: Double, request: GarminWatchCommandRequest) async throws -> Double
+    /// `request` is the watch command the carbs are for.
+    func addCarbEntry(_ grams: Double, date: Date, request: GarminWatchCommandRequest) async throws -> Double
     /// `nil` ends the running override.
     func enactOverride(_ presetID: String?) async throws
     /// `nil` ends the running temp target.
@@ -222,7 +224,8 @@ actor GarminCommandInsulinLane {
         let result = await execute(request, grant: grant)
         await cache.complete(ticket, result: result)
 
-        log("Garmin: \(name) -> \(result.ackCode.rawValue)")
+        // The request ID is what the host keeps with a bolus or carb entry.
+        log("Garmin: \(name) \(request.requestID.uuidString) -> \(result.ackCode.rawValue)")
         return result
     }
 
@@ -463,7 +466,7 @@ actor GarminCommandInsulinLane {
             return .rejected(result)
         case let .open(host):
             do {
-                _ = try await host.addCarbEntry(Double(grams), date: request.date)
+                _ = try await host.addCarbEntry(Double(grams), date: request.date, request: request)
                 return .added
             } catch {
                 log("Garmin: adding carbs failed (\(Self.logDescription(error)))")
@@ -519,7 +522,7 @@ actor GarminCommandInsulinLane {
             return .rejected(result.message)
         case let .open(host):
             do {
-                _ = try await host.deliverBolus(requested)
+                _ = try await host.deliverBolus(requested, request: request)
                 return .delivered
             } catch let error as SmartwatchActionError where !error.mayHaveReachedPump {
                 await insulinLane.restoreEnactment(previousEnactment, replacing: enactment)

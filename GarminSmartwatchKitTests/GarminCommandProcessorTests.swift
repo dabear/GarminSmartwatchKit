@@ -411,6 +411,13 @@ import Testing
         #expect(host.calls == [.carbs(40, request.date), .bolus(3)])
     }
 
+    @Test("A meal bolus passes the watch's request with its carbs and its bolus") func mealBolusPassesTheRequest() async {
+        let request = request(.mealBolus(carbs: 40, bolus: 3))
+        _ = await processor.process(request)
+
+        #expect(host.requests == [request, request])
+    }
+
     @Test("A refused meal bolus keeps the carbs and reports a partial failure") func mealBolusRefused() async {
         // under the maximum the plugin knows, so the host is asked after the carbs and refuses
         host.bolusErrors = [SmartwatchActionError.exceedsMaximum]
@@ -920,8 +927,12 @@ import Testing
         calls.compactMap { if case let .carbs(grams, _) = $0 { return grams } else { return nil } }
     }
 
-    func deliverBolus(_ units: Double) async throws -> Double {
+    /// The watch requests passed with boluses and carb entries, in order.
+    var requests: [GarminWatchCommandRequest] = []
+
+    func deliverBolus(_ units: Double, request: GarminWatchCommandRequest) async throws -> Double {
         calls.append(.bolus(units))
+        requests.append(request)
         await bolusGate?.pass()
         if !bolusErrors.isEmpty, let error = bolusErrors.removeFirst() {
             throw error
@@ -929,8 +940,9 @@ import Testing
         return units
     }
 
-    func addCarbEntry(_ grams: Double, date: Date) async throws -> Double {
+    func addCarbEntry(_ grams: Double, date: Date, request: GarminWatchCommandRequest) async throws -> Double {
         calls.append(.carbs(grams, date))
+        requests.append(request)
         await carbsGate?.pass()
         if let carbsError { throw carbsError }
         return grams

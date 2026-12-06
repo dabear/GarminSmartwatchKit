@@ -87,7 +87,13 @@ import Testing
         _ = await process(.mealBolus(carbs: 78, bolus: Self.units("4.56")))
 
         for line in rig.logs.lines {
-            #expect(!line.contains("4.56") && !line.contains("78"), "\(line)")
+            // The watch's request ID is logged on purpose; a random one can hold "78".
+            let withoutIDs = line.replacingOccurrences(
+                of: "[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}",
+                with: "<request ID>",
+                options: .regularExpression
+            )
+            #expect(!withoutIDs.contains("4.56") && !withoutIDs.contains("78"), "\(line)")
         }
     }
 }

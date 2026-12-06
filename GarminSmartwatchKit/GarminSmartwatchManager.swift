@@ -1101,12 +1101,23 @@ extension GarminSmartwatchManager: GarminCommandHost {
         return delegate
     }
 
-    func deliverBolus(_ units: Double) async throws -> Double {
-        try await actionDelegate().smartwatchManager(self, deliverBolus: units)
+    func deliverBolus(_ units: Double, request: GarminWatchCommandRequest) async throws -> Double {
+        try await actionDelegate().smartwatchManager(self, deliverBolus: units, request: remoteRequest(request))
     }
 
-    func addCarbEntry(_ grams: Double, date: Date) async throws -> Double {
-        try await actionDelegate().smartwatchManager(self, addCarbEntry: grams, absorptionTime: nil, date: date)
+    func addCarbEntry(_ grams: Double, date: Date, request: GarminWatchCommandRequest) async throws -> Double {
+        try await actionDelegate().smartwatchManager(self, addCarbEntry: grams, absorptionTime: nil, date: date, request: remoteRequest(request))
+    }
+
+    /// The watch command as the host keeps it with the dose or carb entry: the
+    /// watch's request ID (as the plugin logs it) and when the watch issued it.
+    func remoteRequest(_ request: GarminWatchCommandRequest) -> DoseMetadata.RemoteRequest {
+        DoseMetadata.RemoteRequest(
+            serviceIdentifier: pluginIdentifier,
+            requestId: request.requestID.uuidString,
+            requester: localizedTitle,
+            requestedAt: request.date
+        )
     }
 
     func enactOverride(_ presetID: String?) async throws {
