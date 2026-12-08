@@ -8,6 +8,7 @@
 import Combine
 import ConnectIQ
 import GarminSmartwatchKit
+import LoopKitUI
 import SwiftUI
 
 @MainActor
@@ -58,7 +59,8 @@ final class GarminSettingsModel: ObservableObject {
 
 struct GarminSettingsView: View {
     @ObservedObject var model: GarminSettingsModel
-    let done: () -> Void
+    /// The host's (`SmartwatchManagerUI`): closes the settings.
+    @Environment(\.dismissAction) var done
 
     @State private var confirmingRemoval = false
     @State private var confirmingWatchfaceSwitch = false
