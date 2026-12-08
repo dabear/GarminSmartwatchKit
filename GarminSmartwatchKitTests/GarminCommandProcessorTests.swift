@@ -869,7 +869,13 @@ import Testing
 
         #expect(!logs.lines.isEmpty)
         for line in logs.lines {
-            #expect(!line.contains("4.25") && !line.contains("42") && !line.contains("3.75") && !line.contains("Secret"), "\(line)")
+            // The watch's request ID is logged on purpose; a random one can hold "42".
+            let withoutIDs = line.replacingOccurrences(
+                of: "[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}",
+                with: "<request ID>",
+                options: .regularExpression
+            )
+            #expect(!withoutIDs.contains("4.25") && !withoutIDs.contains("42") && !withoutIDs.contains("3.75") && !withoutIDs.contains("Secret"), "\(line)")
         }
     }
 }

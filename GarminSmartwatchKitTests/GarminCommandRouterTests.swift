@@ -299,8 +299,14 @@ private final class LogCapture {
         #expect(logs.lines.contains { $0.contains("bolus command") })
         #expect(logs.lines.contains { $0.contains("mealBolus command") })
         for line in logs.lines {
-            #expect(!line.contains("7.77"), "\(line)")
-            #expect(!line.contains("913"), "\(line)")
+            // The watch's request ID is logged on purpose; a random one can hold "913".
+            let withoutIDs = line.replacingOccurrences(
+                of: "[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}",
+                with: "<request ID>",
+                options: .regularExpression
+            )
+            #expect(!withoutIDs.contains("7.77"), "\(line)")
+            #expect(!withoutIDs.contains("913"), "\(line)")
         }
     }
 
