@@ -459,7 +459,7 @@ import Testing
         let manager = GarminSmartwatchManager()
         var settings = GarminWatchSettings()
         settings.watchface = .swissalpine
-        settings.datafield = .none
+        settings.datafields = []
         settings.primaryAttributeChoice = .isf
         settings.secondaryAttributeChoice = .eventualBG
         settings.glucoseColorScheme = .dynamicColor
@@ -479,7 +479,7 @@ import Testing
         let saved = Data(#"{"watchface":"swissalpine","datafield":"none","primaryAttributeChoice":"isf","secondaryAttributeChoice":"eventualBG"}"#.utf8)
         let settings = try JSONDecoder().decode(GarminWatchSettings.self, from: saved)
         #expect(settings.watchface == .swissalpine)
-        #expect(settings.datafield == GarminDatafield.none)
+        #expect(settings.datafields.isEmpty, "None, saved when only one could be chosen, is no datafield")
         #expect(settings.primaryAttributeChoice == .isf)
         #expect(settings.secondaryAttributeChoice == .eventualBG)
         #expect(settings.glucoseColorScheme == .staticColor)
@@ -493,12 +493,53 @@ import Testing
         let saved = Data(#"{"watchface":"retired","datafield":"swissalpine","glucoseColorScheme":"dynamic","isWatchfaceDataEnabled":false}"#.utf8)
         let settings = try JSONDecoder().decode(GarminWatchSettings.self, from: saved)
         #expect(settings.watchface == .trio)
-        #expect(settings.datafield == .swissalpine)
+        #expect(settings.datafields == [.swissalpine], "The single choice saved before becomes the list")
         #expect(settings.glucoseColorScheme == .dynamicColor)
         #expect(settings.isWatchfaceDataEnabled == false)
+
+        // An old single datafield that no longer exists: the default, not none.
+        let retired = Data(#"{"datafield":"retired"}"#.utf8)
+        #expect(try JSONDecoder().decode(GarminWatchSettings.self, from: retired).datafields == [.trio])
     }
 
-    @Test("Each watch app reads only its own part of the payload; the settings count the chosen watchface and datafield") func payloadContent() {
+    @Test("Several datafields are saved as a list, with the old single key for a downgrade") func datafieldsSaved() throws {
+        var settings = GarminWatchSettings()
+        settings.datafields = [.swissalpine, .trio]
+        var json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])
+        #expect(json["datafields"] as? [String] == ["swissalpine", "trio"])
+        #expect(json["datafield"] as? String == "swissalpine", "An older version reads the first one")
+        #expect(try JSONDecoder().decode(GarminWatchSettings.self, from: JSONEncoder().encode(settings)) == settings)
+
+        settings.datafields = []
+        json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])
+        #expect(json["datafields"] as? [String] == [])
+        #expect(json["datafield"] as? String == "none")
+    }
+
+    @Test("The list wins over the old key; none, repeats and unknown datafields are dropped") func datafieldsDecoded() throws {
+        let both = Data(#"{"datafields":["trio","swissalpine"],"datafield":"trio"}"#.utf8)
+        #expect(try JSONDecoder().decode(GarminWatchSettings.self, from: both).datafields == [.trio, .swissalpine])
+        let messy = Data(#"{"datafields":["trio","none","trio"]}"#.utf8)
+        #expect(try JSONDecoder().decode(GarminWatchSettings.self, from: messy).datafields == [.trio])
+        // As a later version may save: one this version doesn't know leaves the others.
+        let unknown = Data(#"{"datafields":["swissalpine","retired","trio"],"datafield":"swissalpine"}"#.utf8)
+        #expect(try JSONDecoder().decode(GarminWatchSettings.self, from: unknown).datafields == [.swissalpine, .trio])
+        #expect(try JSONDecoder().decode(GarminWatchSettings.self, from: Data("{}".utf8)).datafields == [.trio], "The default")
+    }
+
+    @Test("Toggling adds a datafield at the end or removes it; none is never added") func toggleDatafield() {
+        var settings = GarminWatchSettings()
+        #expect(settings.datafields == [.trio])
+        settings.toggleDatafield(.swissalpine)
+        #expect(settings.datafields == [.trio, .swissalpine])
+        settings.toggleDatafield(.trio)
+        #expect(settings.datafields == [.swissalpine])
+        settings.toggleDatafield(.none)
+        #expect(settings.datafields == [.swissalpine])
+        #expect(GarminDatafield.selectableCases == [.trio, .swissalpine])
+    }
+
+    @Test("Each watch app reads only its own part of the payload; the settings count the chosen watchface and datafields") func payloadContent() {
         for watchface in GarminWatchface.allCases {
             #expect(watchface.payloadContent == [.attributes, .colorScheme])
         }
@@ -508,7 +549,7 @@ import Testing
 
         var settings = GarminWatchSettings()
         settings.watchface = .complication
-        settings.datafield = .none
+        settings.datafields = []
         #expect(settings.payloadContent == [.attributes, .colorScheme])
         // Send to Watchface off only while switching: the watchface still counts.
         settings.isWatchfaceDataEnabled = false

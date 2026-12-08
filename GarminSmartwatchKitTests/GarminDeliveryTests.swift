@@ -103,7 +103,7 @@ final class DeliveryRig {
     init(
         watchface: GarminWatchface = .complication,
         isWatchfaceDataEnabled: Bool = true,
-        datafield: GarminDatafield = .swissalpine,
+        datafields: [GarminDatafield] = [.swissalpine],
         devices: [Int] = [0, 1]
     ) {
         manager.connectIQClient = spy
@@ -111,7 +111,7 @@ final class DeliveryRig {
         var settings = GarminWatchSettings()
         settings.watchface = watchface
         settings.isWatchfaceDataEnabled = isWatchfaceDataEnabled
-        settings.datafield = datafield
+        settings.datafields = datafields
         manager.settings = settings
         let all = [deviceA, deviceB]
         manager.updateDeviceList(devices.map { all[$0] })
@@ -221,6 +221,27 @@ final class DeliveryRig {
         #expect(Set(datafield[0].keys) == ["sgv", "direction", "displayPrimaryAttributeChoice", "displaySecondaryAttributeChoice"])
     }
 
+    @Test("Several datafields: each is registered, is a chosen app and gets its own message")
+    func severalDatafields() throws {
+        let rig = DeliveryRig(datafields: [.swissalpine, .trio], devices: [0])
+        #expect(Set(rig.spy.registeredApps.map(\.appUUID)) == [rig.watchfaceUUID, rig.swissalpineUUID, rig.trioFieldUUID])
+        #expect(rig.manager.chosenApp(for: rig.trioFieldUUID) == .datafield(.trio))
+        #expect(rig.manager.chosenApp(for: rig.swissalpineUUID) == .datafield(.swissalpine))
+
+        rig.manager.broadcastWatchStateData(fullState())
+        for uuid in [rig.swissalpineUUID, rig.trioFieldUUID] {
+            let message = try #require(rig.sends(to: uuid).first?.message as? [[String: Any]])
+            #expect(Set(message[0].keys) == ["sgv", "direction", "displayPrimaryAttributeChoice", "displaySecondaryAttributeChoice"])
+        }
+
+        // Unticking one stops sending to it; the other keeps getting data.
+        var settings = rig.manager.settings
+        settings.toggleDatafield(.swissalpine)
+        rig.manager.settings = settings
+        #expect(rig.manager.chosenApp(for: rig.swissalpineUUID) == nil)
+        #expect(rig.manager.chosenApp(for: rig.trioFieldUUID) == .datafield(.trio))
+    }
+
     @Test("A change in a part no app reads sends nothing; one in a part an app reads goes to that app")
     func unreadChangeNotSent() {
         let rig = DeliveryRig(devices: [0])
@@ -236,7 +257,7 @@ final class DeliveryRig {
 
     @Test("The payload goes out as the parsed JSON of the broadcast data")
     func payloadIsParsedJSON() throws {
-        let rig = DeliveryRig(datafield: .none, devices: [0])
+        let rig = DeliveryRig(datafields: [], devices: [0])
         rig.broadcast(120)
         let message = try #require(rig.spy.sent.first?.message as? [[String: Any]])
         #expect(message.first?["sgv"] as? Int == 120)
@@ -256,7 +277,7 @@ final class DeliveryRig {
 
     @Test("A completion that arrives off the main queue still settles the delivery state")
     func completionHopsToMain() async {
-        let rig = DeliveryRig(datafield: .none, devices: [0])
+        let rig = DeliveryRig(datafields: [], devices: [0])
         rig.spy.holdsCompletions = true
         rig.broadcast(120)
         #expect(rig.spy.sent.count == 1)
@@ -412,7 +433,7 @@ final class DeliveryRig {
 
     @Test("A status request makes the next broadcast reach the app, even when an older send confirms the same state meanwhile")
     func statusRequestForcesNextBroadcast() async {
-        let rig = DeliveryRig(datafield: .none, devices: [0])
+        let rig = DeliveryRig(datafields: [], devices: [0])
         let key = rig.key(rig.watchfaceUUID, on: rig.deviceA)
         rig.spy.holdsCompletions = true
         rig.broadcast(120)
@@ -436,7 +457,7 @@ final class DeliveryRig {
 
     @Test("A status request from an unreachable app leaves the state owed instead")
     func statusRequestWhileDisconnected() async {
-        let rig = DeliveryRig(datafield: .none, devices: [0])
+        let rig = DeliveryRig(datafields: [], devices: [0])
         let key = rig.key(rig.watchfaceUUID, on: rig.deviceA)
         rig.broadcast(120)
         rig.manager.receivedMessage("status", from: rig.app(rig.watchfaceUUID, on: rig.deviceA))
@@ -451,7 +472,7 @@ final class DeliveryRig {
 
     @Test("A watchface's status request sends nothing it already confirmed; a changed state still goes")
     func statusRequestWhenChanged() async {
-        let rig = DeliveryRig(watchface: .swissalpine, datafield: .none, devices: [0])
+        let rig = DeliveryRig(watchface: .swissalpine, datafields: [], devices: [0])
         let faceUUID = GarminWatchface.swissalpine.watchfaceUUID!
         let key = rig.key(faceUUID, on: rig.deviceA)
         rig.broadcast(120)
@@ -470,7 +491,7 @@ final class DeliveryRig {
 
     @Test("A watchface owed a state gets it when it asks")
     func statusRequestWhenChangedFlushesOwed() async {
-        let rig = DeliveryRig(watchface: .swissalpine, datafield: .none, devices: [0])
+        let rig = DeliveryRig(watchface: .swissalpine, datafields: [], devices: [0])
         let faceUUID = GarminWatchface.swissalpine.watchfaceUUID!
         let key = rig.key(faceUUID, on: rig.deviceA)
         rig.spy.setResult(.failure_DeviceIsBusy, for: faceUUID, on: rig.deviceA.uuid)
@@ -488,7 +509,7 @@ final class DeliveryRig {
 
     @Test("Another failure is resent exactly once after the retry delay")
     func resendOnce() async {
-        let rig = DeliveryRig(datafield: .none, devices: [0])
+        let rig = DeliveryRig(datafields: [], devices: [0])
         rig.spy.script([.failure_Timeout, .success], for: rig.watchfaceUUID, on: rig.deviceA.uuid)
         rig.broadcast(120)
         #expect(rig.spy.sent.count == 1, "The resend waits for the delay")
@@ -504,7 +525,7 @@ final class DeliveryRig {
 
     @Test("When the resend fails too, no third attempt is made and the state stays owed")
     func failedResendStaysOwed() async {
-        let rig = DeliveryRig(datafield: .none, devices: [0])
+        let rig = DeliveryRig(datafields: [], devices: [0])
         rig.spy.setResult(.failure_DeviceIsBusy, for: rig.watchfaceUUID, on: rig.deviceA.uuid)
         rig.broadcast(120)
         #expect(await rig.eventually { rig.spy.sent.count == 2 })
@@ -553,7 +574,7 @@ final class DeliveryRig {
 
     @Test("A newer confirmed state replaces what an app was owed")
     func newerStateSupersedesOwed() async {
-        let rig = DeliveryRig(datafield: .none, devices: [0])
+        let rig = DeliveryRig(datafields: [], devices: [0])
         let key = rig.key(rig.watchfaceUUID, on: rig.deviceA)
         rig.spy.script([.failure_Timeout, .failure_Timeout], for: rig.watchfaceUUID, on: rig.deviceA.uuid)
         rig.broadcast(120)
@@ -625,7 +646,7 @@ final class DeliveryRig {
 
     @Test("Every status that is not connected stops sends, and connected restores them")
     func statusesThatStopSends() {
-        let rig = DeliveryRig(datafield: .none, devices: [0])
+        let rig = DeliveryRig(datafields: [], devices: [0])
         let statuses: [IQDeviceStatus] = [.notConnected, .notFound, .bluetoothNotReady, .invalidDevice]
         for (index, status) in statuses.enumerated() {
             rig.manager.deviceStatusChanged(rig.deviceA, status: status)
@@ -664,7 +685,7 @@ final class DeliveryRig {
 
         // One app less: the datafield is no longer chosen.
         var settings = rig.manager.settings
-        settings.datafield = .none
+        settings.datafields = []
         rig.manager.settings = settings
         #expect(Set(rig.manager.owedDeliveries.keys) == [rig.key(rig.watchfaceUUID, on: rig.deviceB)])
 

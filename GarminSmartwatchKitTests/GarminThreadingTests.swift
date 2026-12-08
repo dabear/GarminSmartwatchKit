@@ -95,7 +95,7 @@ import Testing
 
     @Test("A resend still waiting for its delay is not sent after deletion")
     func noRetryAfterDelete() async {
-        let rig = DeliveryRig(datafield: .none, devices: [0])
+        let rig = DeliveryRig(datafields: [], devices: [0])
         rig.manager.sendRetryDelay = 0.2
         rig.spy.script([.failure_Timeout], for: rig.watchfaceUUID, on: rig.deviceA.uuid)
         rig.broadcast(120)
@@ -109,7 +109,7 @@ import Testing
 
     @Test("A send completing after deletion does not flush what its app was owed")
     func noOwedFlushAfterDelete() async {
-        let rig = DeliveryRig(datafield: .none, devices: [0])
+        let rig = DeliveryRig(datafields: [], devices: [0])
         rig.spy.holdsCompletions = true
         rig.broadcast(120)
         #expect(rig.spy.pendingCount == 1)

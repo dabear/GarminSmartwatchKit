@@ -10,7 +10,7 @@ It is derived from Trio's `GarminManager`, `GarminWatchState` and `GarminWatchSe
 
 - Sends glucose (with 2 h of history for SwissAlpine and the complication app, readings at least 5 minutes apart whatever the CGM, 24 entries at most), trend, delta, IOB, COB, last loop, temp or scheduled basal, ISF, eventual glucose, sensitivity ratio and target to:
   - a watchface or watch app: Trio, SwissAlpine, or Complication;
-  - a datafield: Trio or SwissAlpine.
+  - any of the datafields: Trio, SwissAlpine, or none.
 - **Display only:** it declares `glucose`, `history`, `loopStatus` and `therapy`, and no remote actions. Nothing goes from the watch to the host.
 - Settings: watches (chosen in Garmin Connect), watch apps, display values and glucose colours.
 - Logs go to the host's device log.
