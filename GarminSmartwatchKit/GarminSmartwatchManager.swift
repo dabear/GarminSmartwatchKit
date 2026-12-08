@@ -1111,8 +1111,8 @@ extension GarminSmartwatchManager: GarminCommandHost {
 
     /// The watch command as the host keeps it with the dose or carb entry: the
     /// watch's request ID (as the plugin logs it) and when the watch issued it.
-    func remoteRequest(_ request: GarminWatchCommandRequest) -> DoseMetadata.RemoteRequest {
-        DoseMetadata.RemoteRequest(
+    func remoteRequest(_ request: GarminWatchCommandRequest) -> RemoteRequest {
+        RemoteRequest(
             serviceIdentifier: pluginIdentifier,
             requestId: request.requestID.uuidString,
             requester: localizedTitle,
