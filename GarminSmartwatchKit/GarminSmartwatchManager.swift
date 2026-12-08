@@ -79,6 +79,10 @@ public final class GarminSmartwatchManager: NSObject {
     /// Wait before the single resend of a failed message.
     var sendRetryDelay: TimeInterval = 2
 
+    /// How long a new reading waits for the loop's result before it goes alone; Trio's
+    /// built-in Garmin support waits 10 s (`glucoseFallbackDelay`).
+    var glucoseWaitForLoop: TimeInterval = 10
+
     // MARK: - Delivery
 
     /// What an app is still owed after its send failed for good; the latest state wins. Main queue only.
@@ -99,8 +103,8 @@ public final class GarminSmartwatchManager: NSObject {
     /// The only send gate, set by the SDK's device status callbacks.
     private(set) var disconnectedDevices: Set<UUID> = []
 
-    /// Latest broadcast payload, sent again to apps that are owed state.
-    private var lastBroadcast: (payload: Any, hash: Int)?
+    /// Latest broadcast state, whole, sent again (as each app gets it) to apps that are owed state.
+    private var lastBroadcast: Any?
 
     /// Command apps sent an active notice and not yet told to stand down, by `deliveryKey(for:)`.
     /// While commands are off, only these get a notice, so an app never told it is active hears
@@ -242,17 +246,23 @@ public final class GarminSmartwatchManager: NSObject {
     /// The only watch app whose commands run, and the only one that gets the preset list.
     var currentCommandApp: GarminCommandApp { GarminCommandApp(settings) }
 
-    /// Returns the display name for an app UUID (watchface or datafield).
-    private func appDisplayName(for uuid: UUID) -> String {
-        if uuid == currentWatchface.watchfaceUUID {
-            return "watchface:\(currentWatchface.displayName)"
-        } else if let datafield = currentDatafields.first(where: { $0.datafieldUUIDs.contains(uuid) }) {
-            return "datafield:\(datafield.displayName)"
-        } else if uuid == GarminWatchControls.appUUID {
-            return "watch app:\(GarminWatchControls.displayName)"
-        } else {
-            return "unknown app"
+    /// Which of the chosen watch apps `uuid` is: the watchface or one of the datafields;
+    /// `nil` for an app the settings don't name, such as Trio-WatchControls. Every
+    /// question about a particular app (its name, what it reads) starts here.
+    func chosenApp(for uuid: UUID?) -> GarminChosenApp? {
+        guard let uuid else { return nil }
+        if uuid == currentWatchface.watchfaceUUID { return .watchface(currentWatchface) }
+        if let datafield = currentDatafields.first(where: { $0.datafieldUUIDs.contains(uuid) }) {
+            return .datafield(datafield)
         }
+        return nil
+    }
+
+    /// Returns the display name for an app UUID (watchface, datafield or command app).
+    private func appDisplayName(for uuid: UUID) -> String {
+        if let app = chosenApp(for: uuid) { return app.logName }
+        if uuid == GarminWatchControls.appUUID { return "watch app:\(GarminWatchControls.displayName)" }
+        return "unknown app"
     }
 
     /// Returns the display name including UUID, for registration and errors.
@@ -279,6 +289,8 @@ public final class GarminSmartwatchManager: NSObject {
             historySpacing: settings.watchface.historySpacing,
             // Each chosen watch app's forecast format; none when all are off.
             forecastFormats: settings.forecastFormats(),
+            // The history cap of the watchface (24 entries for SwissAlpine and Complication).
+            maxEntries: settings.watchface.maxEntries,
             timeInRangePeriod: settings.isTimeInRangeEnabled ? settings.timeInRangePeriod : nil,
             timeInRangeTarget: settings.timeInRangeTarget
         )
@@ -492,43 +504,48 @@ public final class GarminSmartwatchManager: NSObject {
         deviceSelectionPromise = nil
     }
 
-    /// Sends the state once to every registered app that hasn't confirmed this exact state yet.
+    /// Sends the state once to every registered app that hasn't confirmed this exact state yet,
+    /// each with only the parts of it that app reads.
     func broadcastWatchStateData(_ data: Data) {
         guard !isDeleted else { return }
-        // Stable content-based hash (sorted JSON bytes)
-        let currentHash: Int
-        if let sortedData = try? JSONSerialization.data(
-            withJSONObject: JSONSerialization.jsonObject(with: data, options: []),
-            options: [.sortedKeys]
-        ) {
-            currentHash = sortedData.base64EncodedString().hashValue
-        } else {
-            currentHash = data.count // Fallback
-        }
-
         guard let jsonObject = try? JSONSerialization.jsonObject(with: data, options: []) else {
             log(type: .error, "Garmin watch state is not valid JSON")
             return
         }
-        lastBroadcast = (jsonObject, currentHash)
+        lastBroadcast = jsonObject
 
         for app in watchApps {
             guard let key = deliveryKey(for: app), let device = app.device else { continue }
             let appName = appDisplayName(for: app.uuid)
+            let (payload, stateHash) = appPayload(jsonObject, for: app)
 
-            if lastSentDataHashes[key] == currentHash, owedDeliveries[key]?.stateHash == nil, !forcedStateKeys.contains(key) {
+            if lastSentDataHashes[key] == stateHash, owedDeliveries[key]?.stateHash == nil, !forcedStateKeys.contains(key) {
                 log("Garmin \(appName) skipped, data unchanged")
                 continue
             }
             // An unreachable app is owed this state instead.
             forcedStateKeys.remove(key)
             guard isReachable(key: key, device: device, appName: appName) else {
-                recordOwed(for: key, stateHash: currentHash)
+                recordOwed(for: key, stateHash: stateHash)
                 continue
             }
             log("Sending state to Garmin \(appName)")
-            sendMessage(jsonObject, to: app, appName: appName, stateHash: currentHash)
+            sendMessage(payload, to: app, appName: appName, stateHash: stateHash)
         }
+    }
+
+    /// What the app reads; an app the settings don't name gets everything.
+    func payloadContent(for app: IQApp) -> GarminPayloadContent {
+        chosenApp(for: app.uuid)?.payloadContent ?? .all
+    }
+
+    /// The state as `app` gets it, and a stable hash of that (sorted JSON bytes), so an app is
+    /// sent again only when what it gets changes. Hashed as a string: `Data`'s own hash covers
+    /// only its first 80 bytes, so a change further in would look unchanged.
+    private func appPayload(_ state: Any, for app: IQApp) -> (payload: Any, hash: Int) {
+        let payload = GarminWatchState.payload(state, for: payloadContent(for: app))
+        let sorted = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+        return (payload, sorted?.base64EncodedString().hashValue ?? 0)
     }
 
     // MARK: - Delivery
@@ -580,9 +597,13 @@ public final class GarminSmartwatchManager: NSObject {
     /// Any delivered message proves the channel, so what the app is still owed goes out now.
     private func flushOwed(to app: IQApp, key: String, appName: String) {
         guard !isDeleted, let owed = owedDeliveries.removeValue(forKey: key) else { return }
-        if owed.stateHash != nil, let broadcast = lastBroadcast, lastSentDataHashes[key] != broadcast.hash {
-            log("Sending owed state to Garmin \(appName)")
-            sendMessage(broadcast.payload, to: app, appName: appName, stateHash: broadcast.hash)
+        // The owed state, as this app gets it; the notice and presets below go out either way.
+        if owed.stateHash != nil, let state = lastBroadcast {
+            let (payload, stateHash) = appPayload(state, for: app)
+            if lastSentDataHashes[key] != stateHash {
+                log("Sending owed state to Garmin \(appName)")
+                sendMessage(payload, to: app, appName: appName, stateHash: stateHash)
+            }
         }
         if owed.commandApp, app.uuid == currentCommandApp.appUUID {
             sendCommandAppNotice(to: app, isActive: true)
@@ -909,10 +930,13 @@ extension GarminSmartwatchManager: IQUIOverrideDelegate, IQDeviceEventDelegate, 
                 }
             }
             if outcome.refreshesState {
-                // The app is asking, so answer even when nothing changed: a freshly opened
-                // watch app or glance has no data until it gets a send. A flag rather than
-                // clearing the confirmed hash, which an older send's success could write back.
-                if let registeredKey { self.forcedStateKeys.insert(registeredKey) }
+                // A watch app that starts empty (the Complication app, a command app or glance)
+                // gets the state even when it already confirmed it; a watchface or datafield gets
+                // only what it hasn't got (`GarminStatusReply`). A flag rather than clearing the
+                // confirmed hash, which an older send's success could write back.
+                if let registeredKey, (self.chosenApp(for: appUUID)?.statusReply ?? .always) == .always {
+                    self.forcedStateKeys.insert(registeredKey)
+                }
                 self.triggerWatchStateUpdate(triggeredBy: "WatchRequest")
             }
             if outcome.pushesPresets {
@@ -989,7 +1013,16 @@ extension GarminSmartwatchManager: SmartwatchManager {
             pushPresetsToCommandApp(triggeredBy: "Host")
         }
         readTask?.cancel()
-        readTask = Task { [weak self] in
+        // A new reading is followed by the loop's result within seconds: wait for it, as
+        // Trio's built-in Garmin support does, so the watch gets one message per reading
+        // rather than one for the reading and another for the loop. The loop's change
+        // cancels this wait; without one, the reading goes alone after the wait.
+        let waitsForLoop = changes.intersection([.glucose, .loop, .presets, .settings]) == .glucose
+        readTask = Task { [weak self, glucoseWaitForLoop] in
+            if waitsForLoop {
+                try? await Task.sleep(nanoseconds: UInt64(glucoseWaitForLoop * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+            }
             guard let self else { return }
             let host = await self.readHostData(from: delegate)
             guard !Task.isCancelled else { return }
@@ -999,9 +1032,14 @@ extension GarminSmartwatchManager: SmartwatchManager {
         }
     }
 
-    /// Device log only, to check the cone sent against the host's forecasts.
+    /// Device log only, to check the cone sent against the host's forecasts: only while a
+    /// registered watch app reads the forecast, so it is logged only when it is sent.
     @MainActor
     private func logForecast(_ curves: [[PredictedGlucoseValue]]) {
+        guard watchApps.contains(where: { payloadContent(for: $0).contains(.forecast) }) else {
+            loggedForecast = []
+            return
+        }
         let lines = GarminWatchState.forecastLogLines(curves)
         guard lines != loggedForecast else { return }
         loggedForecast = lines

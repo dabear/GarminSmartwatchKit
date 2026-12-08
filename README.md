@@ -8,7 +8,7 @@ It is derived from Trio's `GarminManager`, `GarminWatchState` and `GarminWatchSe
 
 ## What it does
 
-- Sends glucose (with 2 h of history for SwissAlpine and the complication app, readings at least 5 minutes apart whatever the CGM), trend, delta, IOB, COB, last loop, temp or scheduled basal, ISF, eventual glucose, sensitivity ratio and target to:
+- Sends glucose (with 2 h of history for SwissAlpine and the complication app, readings at least 5 minutes apart whatever the CGM, 24 entries at most), trend, delta, IOB, COB, last loop, temp or scheduled basal, ISF, eventual glucose, sensitivity ratio and target to:
   - a watchface or watch app: Trio, SwissAlpine, or Complication;
   - datafields: Trio, SwissAlpine, LoopGraph, any of them at once. LoopGraph gets the 2 h history too. It isn't on the Connect IQ store, so it is registered under both known app IDs: the public source's sideloaded build (`2e18aaa2…`) and Tai's beta build (`986105b6…`); the one not installed is skipped.
 - **Forecast:** each watch app declares in code which forecast keys it reads (`GarminForecastFormat`, on `GarminWatchface` and `GarminDatafield`): the plugin's cone (`forecastDate`, `forecastLow`, `forecastHigh`, 5-minute steps up to 4 h), the format for new watch apps; mountrcg's `predicted`, `predictedMin` and `predictedMax` pairs, which LoopGraph reads; or none, which the published Trio, SwissAlpine and Complication apps declare, as they were built against upstream Trio, which never sent a forecast. The broadcast carries the formats of the chosen apps together; set `GarminForecastFormat.isEnabled` to `false` to send none.

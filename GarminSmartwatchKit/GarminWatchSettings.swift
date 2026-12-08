@@ -116,6 +116,37 @@ public enum GarminTimeInRangeTarget: String, CaseIterable, Identifiable, Codable
 
 // MARK: - Watch apps
 
+/// The optional parts of the payload a watch app reads. Each app gets only those it
+/// reads, and the settings show only those the chosen apps read. Glucose, trend,
+/// IOB, COB, basal and the other values every app shows always go.
+public struct GarminPayloadContent: OptionSet, Hashable, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    /// The Primary and Secondary Value choices.
+    public static let attributes = GarminPayloadContent(rawValue: 1 << 0)
+    /// The Glucose Colors choice.
+    public static let colorScheme = GarminPayloadContent(rawValue: 1 << 1)
+    /// The forecast cone.
+    public static let forecast = GarminPayloadContent(rawValue: 1 << 2)
+    /// The time in range.
+    public static let timeInRange = GarminPayloadContent(rawValue: 1 << 3)
+
+    public static let all: GarminPayloadContent = [.attributes, .colorScheme, .forecast, .timeInRange]
+}
+
+/// How a watch app's "status" request is answered.
+public enum GarminStatusReply: Equatable, Sendable {
+    /// With the state even when the app already confirmed it: a watch app or glance
+    /// just opened starts empty.
+    case always
+    /// Only with what the app hasn't got, as Trio's built-in Garmin support answers. A
+    /// watchface's or datafield's background keeps what it was sent. Answering every
+    /// request as well as sending each change kept the Trio and SwissAlpine watchfaces
+    /// a reading or more behind, the lag growing until the watchface was reinstalled.
+    case whenChanged
+}
+
 /// The Connect IQ watch apps that take the watchface slot.
 public enum GarminWatchface: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
     public var id: String { rawValue }
@@ -151,6 +182,26 @@ public enum GarminWatchface: String, CaseIterable, Identifiable, Codable, Hashab
         }
     }
 
+    /// What the watch app reads beyond the values every app shows. Trio's help text
+    /// has both watchfaces show the Primary and Secondary Value; the Complication
+    /// app reads both and Glucose Colors. The forecast only with a forecast format.
+    public var payloadContent: GarminPayloadContent {
+        var content: GarminPayloadContent
+        switch self {
+        case .trio, .swissalpine, .complication: content = [.attributes, .colorScheme]
+        }
+        if forecastFormat != .none { content.insert(.forecast) }
+        return content
+    }
+
+    /// The watchfaces keep what they were sent; the Complication app starts empty.
+    public var statusReply: GarminStatusReply {
+        switch self {
+        case .trio, .swissalpine: return .whenChanged
+        case .complication: return .always
+        }
+    }
+
     /// How far back the readings the watch app gets reach, measured from the newest
     /// reading; 0 sends the newest reading only. Time rather than a count, so it
     /// means the same with any CGM. The plugin sends readings from only the last
@@ -160,6 +211,15 @@ public enum GarminWatchface: String, CaseIterable, Identifiable, Codable, Hashab
         switch self {
         case .trio: return 0
         case .swissalpine, .complication: return 2 * 60 * 60
+        }
+    }
+
+    /// The most entries the watch app takes, the newest included; `nil` for no limit.
+    /// 24, as Trio's own Garmin support sends: SwissAlpine leaves out a message with 25.
+    public var maxEntries: Int? {
+        switch self {
+        case .swissalpine, .complication: return 24
+        case .trio: return nil
         }
     }
 
@@ -227,6 +287,20 @@ public enum GarminDatafield: String, CaseIterable, Identifiable, Codable, Hashab
         case .trio, .swissalpine, .none: return 0
         }
     }
+
+    /// What the datafield reads beyond the values every app shows: Trio and SwissAlpine
+    /// show the Primary and Secondary Value and don't read Glucose Colors. LoopGraph reads
+    /// the forecast; it gets everything, as before payloads were per app.
+    public var payloadContent: GarminPayloadContent {
+        switch self {
+        case .trio, .swissalpine: return .attributes
+        case .loopgraph: return .all
+        case .none: return []
+        }
+    }
+
+    /// A datafield keeps what it was sent.
+    public var statusReply: GarminStatusReply { .whenChanged }
 
     /// The datafields the user can choose.
     public static var selectableCases: [GarminDatafield] {
@@ -314,6 +388,38 @@ public enum GarminCommandApp: String, Sendable {
     public static let appUUIDs = Set([GarminWatchface.complication.watchfaceUUID, GarminWatchControls.appUUID].compactMap { $0 })
 }
 
+/// One of the chosen watch apps, as the plugin sends to it: the watchface or one of the
+/// datafields. What the plugin needs to know about an app it sends to is asked here, and
+/// each answer comes from the watchface's or datafield's own property.
+public enum GarminChosenApp: Equatable, Sendable {
+    case watchface(GarminWatchface)
+    case datafield(GarminDatafield)
+
+    /// What the app reads beyond the values every app shows.
+    public var payloadContent: GarminPayloadContent {
+        switch self {
+        case let .watchface(watchface): return watchface.payloadContent
+        case let .datafield(datafield): return datafield.payloadContent
+        }
+    }
+
+    /// How the app's "status" request is answered.
+    public var statusReply: GarminStatusReply {
+        switch self {
+        case let .watchface(watchface): return watchface.statusReply
+        case let .datafield(datafield): return datafield.statusReply
+        }
+    }
+
+    /// "watchface:Trio", as the device log names it.
+    var logName: String {
+        switch self {
+        case let .watchface(watchface): return "watchface:\(watchface.displayName)"
+        case let .datafield(datafield): return "datafield:\(datafield.displayName)"
+        }
+    }
+}
+
 // MARK: - Settings
 
 /// The plugin's settings, saved in its `rawState`.
@@ -383,6 +489,13 @@ public struct GarminWatchSettings: Codable, Hashable, Sendable {
         let datafieldSpan = datafields.map(\.historySpan).max() ?? 0
         // The watchface counts only while it gets data, as for the forecast formats.
         return max(isWatchfaceDataEnabled ? watchface.historySpan : 0, datafieldSpan)
+    }
+
+    /// What the chosen watch apps read between them: the watchface, even while Send to
+    /// Watchface is off (as that is often only while the user switches watchfaces on the
+    /// watch), and every chosen datafield.
+    public var payloadContent: GarminPayloadContent {
+        datafields.reduce(watchface.payloadContent) { $0.union($1.payloadContent) }
     }
 
     /// Each setting missing from what was saved (one added since) or no longer

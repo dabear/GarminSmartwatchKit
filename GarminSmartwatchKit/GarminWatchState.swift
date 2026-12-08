@@ -293,6 +293,8 @@ public extension GarminWatchState {
         /// The forecast keys to send (`GarminWatchSettings.forecastFormats`); empty for none.
         /// Only what the chosen apps read, as every key adds to the payload the watch gets.
         public var forecastFormats: Set<GarminForecastFormat>
+        /// The most entries to send, the newest included (`GarminWatchface.maxEntries`).
+        public var maxEntries: Int?
         /// Which readings the time in range counts; `nil` (off) sends none.
         public var timeInRangePeriod: GarminTimeInRangePeriod?
         /// The range the time in range counts as in range.
@@ -305,6 +307,7 @@ public extension GarminWatchState {
             historySpan: TimeInterval,
             historySpacing: TimeInterval,
             forecastFormats: Set<GarminForecastFormat> = [.cone],
+            maxEntries: Int? = nil,
             timeInRangePeriod: GarminTimeInRangePeriod? = nil,
             timeInRangeTarget: GarminTimeInRangeTarget = .standard
         ) {
@@ -314,6 +317,7 @@ public extension GarminWatchState {
             self.historySpan = historySpan
             self.historySpacing = historySpacing
             self.forecastFormats = forecastFormats
+            self.maxEntries = maxEntries
             self.timeInRangePeriod = timeInRangePeriod
             self.timeInRangeTarget = timeInRangeTarget
         }
@@ -433,13 +437,16 @@ public extension GarminWatchState {
 
     /// The readings after the newest to send, newest first: those less than
     /// `historySpan` older than the newest reading, each at least `historySpacing`
-    /// (less the tolerance) older than the one sent before it. The delta above still
-    /// comes from the reading right after the newest, whether it's sent or not.
+    /// (less the tolerance) older than the one sent before it, up to `maxEntries`.
+    /// The delta above still comes from the reading right after the newest, whether
+    /// it's sent or not.
     static func history(after readings: [StoredGlucoseSample], options: DisplayOptions) -> [StoredGlucoseSample] {
         guard let latest = readings.first else { return [] }
+        let limit = options.maxEntries.map { $0 - 1 } ?? .max
         var sent: [StoredGlucoseSample] = []
         var lastSent = latest.startDate
         for reading in readings.dropFirst() {
+            guard sent.count < limit else { break }
             guard latest.startDate.timeIntervalSince(reading.startDate) < options.historySpan else { break }
             guard lastSent.timeIntervalSince(reading.startDate) >= options.historySpacing - historySpacingTolerance else { continue }
             sent.append(reading)
@@ -592,5 +599,32 @@ public extension GarminWatchState {
     private static func mgdL(_ value: Double) -> Int16? {
         guard value.isFinite, abs(value) <= Double(Int16.max) else { return nil }
         return Int16(value.rounded())
+    }
+}
+
+// MARK: - Payload per watch app
+
+extension GarminWatchState {
+    /// The keys of the optional parts of the payload, all on the first entry.
+    static func keys(for content: GarminPayloadContent) -> Set<String> {
+        var keys: [CodingKeys] = []
+        if content.contains(.attributes) {
+            keys += [.displayPrimaryAttributeChoice, .displaySecondaryAttributeChoice]
+        }
+        if content.contains(.colorScheme) { keys.append(.glucoseColorScheme) }
+        if content.contains(.forecast) { keys += [.forecastDate, .forecastLow, .forecastHigh, .predicted, .predictedMin, .predictedMax] }
+        if content.contains(.timeInRange) { keys += [.tirLow, .tirInRange, .tirHigh] }
+        return Set(keys.map(\.rawValue))
+    }
+
+    /// The payload as a watch app that reads `content` gets it: the optional parts
+    /// it doesn't read are left out, so it gets no more than it uses.
+    static func payload(_ payload: Any, for content: GarminPayloadContent) -> Any {
+        guard var states = payload as? [[String: Any]], var first = states.first else { return payload }
+        for key in keys(for: GarminPayloadContent.all.subtracting(content)) {
+            first.removeValue(forKey: key)
+        }
+        states[0] = first
+        return states
     }
 }

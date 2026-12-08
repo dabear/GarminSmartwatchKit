@@ -15,11 +15,12 @@ import Testing
         historySpacing: GarminWatchface.trio.historySpacing
     )
 
-    /// What SwissAlpine and the complication app get: 2 h, 5 minutes apart.
+    /// What SwissAlpine and the complication app get: 2 h, 5 minutes apart, 24 at most.
     private var withHistory: GarminWatchState.DisplayOptions {
         var options = options
         options.historySpan = GarminWatchface.swissalpine.historySpan
         options.historySpacing = GarminWatchface.swissalpine.historySpacing
+        options.maxEntries = GarminWatchface.swissalpine.maxEntries
         return options
     }
 
@@ -386,6 +387,14 @@ import Testing
         #expect(states.map(\.sgv) == (0 ..< 24).map { Int16(100 + $0) as Int16? })
     }
 
+    @Test("Readings a little under 5 minutes apart still send no more than 24") func readingsUnderFiveMinutes() {
+        // 4:59 apart: a 25th reading falls inside the 2 h.
+        let history = (0 ..< 30).map { reading(minutesAgo: Double($0) * (5 - 1.0 / 60), 100 + Double($0)) }
+        let states = GarminWatchState.states(from: hostData(history: history), options: withHistory, now: now)
+
+        #expect(states.map(\.sgv) == (0 ..< 24).map { Int16(100 + $0) as Int16? }, "SwissAlpine shows a 25th as stale")
+    }
+
     @Test("A gap stays a gap: nothing is filled in") func gap() {
         let history = [0.0, 5, 10, 50, 55].map { reading(minutesAgo: $0, 100 + $0) }
         let states = GarminWatchState.states(from: hostData(history: history), options: withHistory, now: now)
@@ -397,6 +406,7 @@ import Testing
     @Test("A span beyond the host's 3 h gets every reading the host sent") func historyBeyondInterval() {
         var longer = withHistory
         longer.historySpan = 4 * 60 * 60
+        longer.maxEntries = nil
         let states = GarminWatchState.states(from: hostData(history: series(every: 5, for: 180)), options: longer, now: now)
 
         #expect(states.count == 37)
@@ -657,6 +667,40 @@ import Testing
         #expect(settings.isWatchfaceDataEnabled == false)
     }
 
+    @Test("Each watch app reads only its own part of the payload; the settings count the chosen watchface and datafield") func payloadContent() {
+        for watchface in GarminWatchface.allCases {
+            #expect(watchface.payloadContent == [.attributes, .colorScheme])
+        }
+        #expect(GarminDatafield.trio.payloadContent == .attributes)
+        #expect(GarminDatafield.swissalpine.payloadContent == .attributes)
+        #expect(GarminDatafield.none.payloadContent.isEmpty)
+
+        var settings = GarminWatchSettings()
+        settings.watchface = .complication
+        settings.datafields = []
+        #expect(settings.payloadContent == [.attributes, .colorScheme])
+        // Send to Watchface off only while switching: the watchface still counts.
+        settings.isWatchfaceDataEnabled = false
+        #expect(settings.payloadContent == [.attributes, .colorScheme])
+        // No app listed here reads the forecast or the time in range.
+        #expect(settings.payloadContent.isDisjoint(with: [.forecast, .timeInRange]))
+    }
+
+    @Test("With several datafields, each gets what it reads; LoopGraph's forecast pairs stay out of the others' payloads") func payloadPerDatafield() {
+        #expect(GarminDatafield.loopgraph.payloadContent == .all)
+        var settings = GarminWatchSettings()
+        settings.datafields = [.trio, .loopgraph]
+        #expect(settings.payloadContent == .all)
+
+        let state: [[String: Any]] = [["sgv": 120, "predicted": 130, "predictedMin": 110, "predictedMax": 150, "forecastLow": 100, "displayPrimaryAttributeChoice": "cob"]]
+        let trio = GarminWatchState.payload(state, for: GarminDatafield.trio.payloadContent) as? [[String: Any]]
+        #expect(trio?.first?["predicted"] == nil)
+        #expect(trio?.first?["forecastLow"] == nil)
+        #expect(trio?.first?["displayPrimaryAttributeChoice"] as? String == "cob")
+        let loopgraph = GarminWatchState.payload(state, for: GarminDatafield.loopgraph.payloadContent) as? [[String: Any]]
+        #expect(loopgraph?.first?["predicted"] as? Int == 130)
+    }
+
     @Test("Saved devices come back") func devices() throws {
         let device = GarminDevice(iqDevice: IQDevice(id: UUID(), modelName: "fenix 8", friendlyName: "My fenix"))
         let state: [String: Any] = ["devices": try JSONEncoder().encode([device])]
@@ -674,6 +718,8 @@ import Testing
         var issued: [Alert] = []
         var retracted: [Alert.Identifier] = []
         var logs: [String] = []
+        /// How many times the plugin read the host's glucose, once per host data read.
+        var reads = 0
         func smartwatchManagerDidUpdateState(_: SmartwatchManager) {}
         func smartwatchManagerWantsDeletion(_: SmartwatchManager) async {}
         func deviceManager(_: DeviceManager, logEventForDeviceIdentifier _: String?, type _: DeviceLogEntryType, message: String, completion _: ((Error?) -> Void)?) {
@@ -686,7 +732,10 @@ import Testing
         func lookupAllUnacknowledgedUnretracted(managerIdentifier _: String) async throws -> [PersistedAlert] { [] }
         func recordRetractedAlert(_: Alert, at _: Date) async throws {}
         func smartwatchManagerGlucoseDisplayUnit(_: SmartwatchManager) async -> LoopUnit { .milligramsPerDeciliter }
-        func smartwatchManager(_: SmartwatchManager, glucoseSamplesSince _: Date) async throws -> [StoredGlucoseSample] { [] }
+        func smartwatchManager(_: SmartwatchManager, glucoseSamplesSince _: Date) async throws -> [StoredGlucoseSample] {
+            reads += 1
+            return []
+        }
         func smartwatchManagerLoopState(_: SmartwatchManager) async -> SmartwatchLoopState {
             SmartwatchLoopState(lastLoopCompleted: nil, isClosedLoop: false)
         }
@@ -703,6 +752,28 @@ import Testing
     }
 
     private func settle() async { try? await Task.sleep(nanoseconds: 100_000_000) }
+
+    @MainActor @Test("A new reading waits for the loop's result, which is read at once; without one the reading goes alone") func readingWaitsForLoop() async {
+        let host = Host()
+        let manager = GarminSmartwatchManager()
+        manager.glucoseWaitForLoop = 0.5
+        manager.smartwatchManagerDelegate = host
+        await settle()
+        let start = host.reads
+
+        manager.hostDataDidChange(.glucose)
+        await settle()
+        #expect(host.reads == start, "Waiting for the loop's result")
+        manager.hostDataDidChange(.loop)
+        await settle()
+        #expect(host.reads == start + 1, "The loop's result is read at once")
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        #expect(host.reads == start + 1, "The reading's wait was cancelled: one read, one message")
+
+        manager.hostDataDidChange(.glucose)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        #expect(host.reads == start + 2, "No loop result: the reading is read after the wait")
+    }
 
     @MainActor @Test("Garmin Connect missing raises a time-sensitive host alert; deleting the plugin retracts it") func connectMobileMissing() async {
         let host = Host()
