@@ -240,9 +240,10 @@ public final class GarminSmartwatchManager: NSObject {
             primaryAttributeChoice: settings.primaryAttributeChoice.rawValue,
             secondaryAttributeChoice: settings.secondaryAttributeChoice.rawValue,
             glucoseColorScheme: settings.glucoseColorScheme.rawValue,
-            historySpan: settings.watchface.historySpan,
-            historySpacing: settings.watchface.historySpacing,
-            maxEntries: settings.watchface.maxEntries,
+            // Enough for every chosen app; each gets only its own part when sent.
+            historySpan: settings.historySpan,
+            historySpacing: settings.historySpacing,
+            maxEntries: nil,
             timeInRangePeriod: settings.isTimeInRangeEnabled ? settings.timeInRangePeriod : nil,
             timeInRangeTarget: settings.timeInRangeTarget
         )
@@ -439,7 +440,7 @@ public final class GarminSmartwatchManager: NSObject {
     /// sent again only when what it gets changes. Hashed as a string: `Data`'s own hash covers
     /// only its first 80 bytes, so a change further in would look unchanged.
     private func appPayload(_ state: Any, for app: IQApp) -> (payload: Any, hash: Int) {
-        let payload = GarminWatchState.payload(state, for: payloadContent(for: app))
+        let payload = GarminWatchState.payload(state, for: chosenApp(for: app.uuid))
         let sorted = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         return (payload, sorted?.base64EncodedString().hashValue ?? 0)
     }

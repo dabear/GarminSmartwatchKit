@@ -208,7 +208,7 @@ final class DeliveryRig {
         #expect(rig.manager.payloadContent(for: rig.app(UUID(), on: rig.deviceA)) == .all)
     }
 
-    @Test("Each app gets only the parts it reads; the readings and shared values go to all")
+    @Test("Each app gets only the parts it reads; the shared values go to all, older readings only to apps that show them")
     func partsPerApp() throws {
         let rig = DeliveryRig(devices: [0])
         rig.manager.broadcastWatchStateData(fullState())
@@ -219,6 +219,7 @@ final class DeliveryRig {
 
         let datafield = try #require(rig.sends(to: rig.swissalpineUUID).first?.message as? [[String: Any]])
         #expect(Set(datafield[0].keys) == ["sgv", "direction", "displayPrimaryAttributeChoice", "displaySecondaryAttributeChoice"])
+        #expect(datafield.count == 1, "SwissAlpine's datafield shows the newest reading only")
     }
 
     @Test("Several datafields: each is registered, is a chosen app and gets its own message")

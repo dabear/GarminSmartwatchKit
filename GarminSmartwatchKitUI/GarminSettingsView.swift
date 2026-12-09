@@ -205,7 +205,7 @@ struct GarminSettingsView: View {
         } header: {
             Text(LocalizedString("Datafields", comment: "Garmin settings: datafields section"))
         } footer: {
-            Text(LocalizedString("Choose the datafields you use in activities on the watch, or none.", comment: "Garmin settings: datafields footer"))
+            Text(LocalizedString("Choose the datafields you use in activities on the watch, or none. LoopGraph isn't in the Connect IQ store: build it from its source and install it on the watch yourself.", comment: "Garmin settings: datafields footer"))
         }
     }
 
