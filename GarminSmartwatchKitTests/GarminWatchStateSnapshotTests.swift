@@ -140,6 +140,13 @@ import Testing
         #expect(json[0]["forecastLow"] == nil && json[0]["forecastHigh"] == nil && json[0]["forecastDate"] == nil)
     }
 
+    @Test("COB is sent rounded to 2 decimal places") func cobRounded() throws {
+        var state = GarminWatchState()
+        state.cob = 23.4567891
+        let json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(state)) as? [String: Any])
+        #expect(json["cob"] as? Double == 23.46)
+    }
+
     @Test("The first entry carries every value") func firstEntry() {
         let history = [reading(minutesAgo: 10, 100), reading(minutesAgo: 5, 104), reading(minutesAgo: 0, 110, .up)]
         let states = GarminWatchState.states(from: hostData(
