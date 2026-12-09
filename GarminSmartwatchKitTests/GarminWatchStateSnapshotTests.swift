@@ -452,6 +452,79 @@ import Testing
         #expect(GarminWatchState.formattedIOB(0) == 0)
         #expect(GarminWatchState.formattedIOB(2.46) == 2.5)
     }
+
+    // MARK: History per watch app
+
+    /// The state as it is read for `settings` and sent, then as `app` gets it.
+    private func sent(_ settings: GarminWatchSettings, to app: GarminChosenApp?, history: [StoredGlucoseSample]) throws -> [[String: Any]] {
+        var options = options
+        options.historySpan = settings.historySpan
+        options.historySpacing = settings.historySpacing
+        options.maxEntries = nil
+        let states = GarminWatchState.states(from: hostData(history: history), options: options, now: now)
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(states))
+        return try #require(GarminWatchState.payload(json, for: app) as? [[String: Any]])
+    }
+
+    @Test("History is read as far back as the chosen app that reaches furthest") func historyReadForAllApps() {
+        var settings = GarminWatchSettings()
+        settings.watchface = .trio
+        settings.datafields = [.trio]
+        #expect(settings.historySpan == 0, "Nothing chosen shows history")
+        settings.datafields = [.trio, .loopgraph]
+        #expect(settings.historySpan == 2 * 60 * 60)
+        #expect(settings.historySpacing == 5 * 60)
+        settings.watchface = .swissalpine
+        settings.datafields = []
+        #expect(settings.historySpan == 2 * 60 * 60, "The watchface's own, as before")
+    }
+
+    @Test("Each app gets only its own history: LoopGraph 2 h and 24 at most, the Trio watchface and datafields none")
+    func historyPerApp() throws {
+        var settings = GarminWatchSettings()
+        settings.watchface = .trio
+        settings.datafields = [.trio, .swissalpine, .loopgraph]
+        // 3 hours of 1-minute readings.
+        let readings = series(every: 1, for: 180)
+
+        let loopGraph = try sent(settings, to: .datafield(.loopgraph), history: readings)
+        #expect(loopGraph.count == 24, "The newest and 23 older, as for SwissAlpine")
+        let ages = loopGraph.dropFirst().compactMap { ($0["sgv"] as? NSNumber)?.intValue }.map { $0 - 100 }
+        #expect(ages == (1 ... 23).map { $0 * 5 }, "5 minutes apart, all within 2 h")
+
+        for app in [GarminChosenApp.watchface(.trio), .datafield(.trio), .datafield(.swissalpine)] {
+            #expect(try sent(settings, to: app, history: readings).count == 1, "\(app.logName) gets the newest only")
+        }
+        // Without a limit when read: 2 h of readings 5 minutes apart is the newest and 23 more.
+        #expect(try sent(settings, to: nil, history: readings).count == 24, "An app the settings don't name gets all that was read")
+    }
+
+    @Test("The SwissAlpine watchface gets the same history as before, whatever else is chosen") func historyWatchfaceUnchanged() throws {
+        var alone = GarminWatchSettings()
+        alone.watchface = .swissalpine
+        alone.datafields = []
+        var withLoopGraph = alone
+        withLoopGraph.datafields = [.loopgraph]
+        let readings = series(every: 1, for: 180)
+
+        let before = try sent(alone, to: .watchface(.swissalpine), history: readings)
+        let after = try sent(withLoopGraph, to: .watchface(.swissalpine), history: readings)
+        #expect(before.count == 24)
+        #expect(after.map { $0["sgv"] as? NSNumber } == before.map { $0["sgv"] as? NSNumber })
+    }
+
+    @Test("LoopGraph gets the forecast cone and the values every app shows, not the display choices")
+    func loopGraphPayload() throws {
+        #expect(GarminDatafield.loopgraph.payloadContent == .forecast)
+        var host = hostData(history: [reading(minutesAgo: 0, 110)])
+        host.loopState.predictedGlucose = [curve([110, 112, 114])]
+        let states = GarminWatchState.states(from: host, options: options, now: now)
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(states))
+        let first = try #require((GarminWatchState.payload(json, for: .datafield(.loopgraph)) as? [[String: Any]])?.first)
+        #expect(first["forecastDate"] != nil && first["forecastLow"] != nil && first["forecastHigh"] != nil)
+        #expect(first["displayPrimaryAttributeChoice"] == nil && first["glucoseColorScheme"] == nil)
+        #expect(first["sgv"] != nil && first["glucoseDate"] != nil)
+    }
 }
 
 @Suite("Garmin settings and devices") struct GarminStateTests {
@@ -548,79 +621,6 @@ import Testing
         }
         #expect(try legacy([.loopgraph, .swissalpine]) == "swissalpine")
         #expect(try legacy([.loopgraph]) == "none")
-    }
-
-    // MARK: History per watch app
-
-    /// The state as it is read for `settings` and sent, then as `app` gets it.
-    private func sent(_ settings: GarminWatchSettings, to app: GarminChosenApp?, history: [StoredGlucoseSample]) throws -> [[String: Any]] {
-        var options = options
-        options.historySpan = settings.historySpan
-        options.historySpacing = settings.historySpacing
-        options.maxEntries = nil
-        let states = GarminWatchState.states(from: hostData(history: history), options: options, now: now)
-        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(states))
-        return try #require(GarminWatchState.payload(json, for: app) as? [[String: Any]])
-    }
-
-    @Test("History is read as far back as the chosen app that reaches furthest") func historyReadForAllApps() {
-        var settings = GarminWatchSettings()
-        settings.watchface = .trio
-        settings.datafields = [.trio]
-        #expect(settings.historySpan == 0, "Nothing chosen shows history")
-        settings.datafields = [.trio, .loopgraph]
-        #expect(settings.historySpan == 2 * 60 * 60)
-        #expect(settings.historySpacing == 5 * 60)
-        settings.watchface = .swissalpine
-        settings.datafields = []
-        #expect(settings.historySpan == 2 * 60 * 60, "The watchface's own, as before")
-    }
-
-    @Test("Each app gets only its own history: LoopGraph 2 h and 24 at most, the Trio watchface and datafields none")
-    func historyPerApp() throws {
-        var settings = GarminWatchSettings()
-        settings.watchface = .trio
-        settings.datafields = [.trio, .swissalpine, .loopgraph]
-        // 3 hours of 1-minute readings.
-        let readings = series(every: 1, for: 180)
-
-        let loopGraph = try sent(settings, to: .datafield(.loopgraph), history: readings)
-        #expect(loopGraph.count == 24, "The newest and 23 older, as for SwissAlpine")
-        let ages = loopGraph.dropFirst().compactMap { ($0["sgv"] as? NSNumber)?.intValue }.map { $0 - 100 }
-        #expect(ages == (1 ... 23).map { $0 * 5 }, "5 minutes apart, all within 2 h")
-
-        for app in [GarminChosenApp.watchface(.trio), .datafield(.trio), .datafield(.swissalpine)] {
-            #expect(try sent(settings, to: app, history: readings).count == 1, "\(app.logName) gets the newest only")
-        }
-        // Without a limit when read: 2 h of readings 5 minutes apart is the newest and 23 more.
-        #expect(try sent(settings, to: nil, history: readings).count == 24, "An app the settings don't name gets all that was read")
-    }
-
-    @Test("The SwissAlpine watchface gets the same history as before, whatever else is chosen") func historyWatchfaceUnchanged() throws {
-        var alone = GarminWatchSettings()
-        alone.watchface = .swissalpine
-        alone.datafields = []
-        var withLoopGraph = alone
-        withLoopGraph.datafields = [.loopgraph]
-        let readings = series(every: 1, for: 180)
-
-        let before = try sent(alone, to: .watchface(.swissalpine), history: readings)
-        let after = try sent(withLoopGraph, to: .watchface(.swissalpine), history: readings)
-        #expect(before.count == 24)
-        #expect(after.map { $0["sgv"] as? NSNumber } == before.map { $0["sgv"] as? NSNumber })
-    }
-
-    @Test("LoopGraph gets the forecast cone and the values every app shows, not the display choices")
-    func loopGraphPayload() throws {
-        #expect(GarminDatafield.loopgraph.payloadContent == .forecast)
-        var host = hostData(history: [reading(minutesAgo: 0, 110)])
-        host.loopState.predictedGlucose = [curve([110, 112, 114])]
-        let states = GarminWatchState.states(from: host, options: options, now: now)
-        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(states))
-        let first = try #require((GarminWatchState.payload(json, for: .datafield(.loopgraph)) as? [[String: Any]])?.first)
-        #expect(first["forecastDate"] != nil && first["forecastLow"] != nil && first["forecastHigh"] != nil)
-        #expect(first["displayPrimaryAttributeChoice"] == nil && first["glucoseColorScheme"] == nil)
-        #expect(first["sgv"] != nil && first["glucoseDate"] != nil)
     }
 
     @Test("Each watch app reads only its own part of the payload; the settings count the chosen watchface and datafields") func payloadContent() {
