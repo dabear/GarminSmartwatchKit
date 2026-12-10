@@ -42,7 +42,7 @@ extension ConnectIQ: GarminConnectIQClient {
 ///
 /// It only shows data: it asks the host for no actions, so nothing goes from the
 /// watch to the host. It sends the host's glucose, loop status and therapy values
-/// to the chosen Connect IQ watchface or watch app and datafield, built only from
+/// to the chosen Connect IQ watchface or watch app and datafields, built only from
 /// what it reads from the host. Devices and settings are saved in its `rawState`.
 public final class GarminSmartwatchManager: NSObject {
     public static let pluginIdentifier = "GarminSmartwatchManager"
@@ -203,7 +203,7 @@ public final class GarminSmartwatchManager: NSObject {
     // MARK: - Settings Helpers
 
     private var currentWatchface: GarminWatchface { settings.watchface }
-    private var currentDatafield: GarminDatafield { settings.datafield }
+    private var currentDatafields: [GarminDatafield] { settings.datafields }
     private var isWatchfaceDataEnabled: Bool { settings.isWatchfaceDataEnabled }
 
     /// Which of the chosen watch apps `uuid` is; `nil` for an app the settings don't name.
@@ -211,7 +211,7 @@ public final class GarminSmartwatchManager: NSObject {
     func chosenApp(for uuid: UUID?) -> GarminChosenApp? {
         guard let uuid else { return nil }
         if uuid == currentWatchface.watchfaceUUID { return .watchface(currentWatchface) }
-        if uuid == currentDatafield.datafieldUUID { return .datafield(currentDatafield) }
+        if let datafield = currentDatafields.first(where: { $0.datafieldUUID == uuid }) { return .datafield(datafield) }
         return nil
     }
 
@@ -240,9 +240,10 @@ public final class GarminSmartwatchManager: NSObject {
             primaryAttributeChoice: settings.primaryAttributeChoice.rawValue,
             secondaryAttributeChoice: settings.secondaryAttributeChoice.rawValue,
             glucoseColorScheme: settings.glucoseColorScheme.rawValue,
-            historySpan: settings.watchface.historySpan,
-            historySpacing: settings.watchface.historySpacing,
-            maxEntries: settings.watchface.maxEntries,
+            // Enough for every chosen app; each gets only its own part when sent.
+            historySpan: settings.historySpan,
+            historySpacing: settings.historySpacing,
+            maxEntries: nil,
             timeInRangePeriod: settings.isTimeInRangeEnabled ? settings.timeInRangePeriod : nil,
             timeInRangeTarget: settings.timeInRangeTarget
         )
@@ -251,10 +252,10 @@ public final class GarminSmartwatchManager: NSObject {
 
     /// Re-registers when the watch apps change; resends when what they show changes.
     private func settingsDidChange(from old: GarminWatchSettings) {
-        if settings.watchface != old.watchface || settings.datafield != old.datafield
+        if settings.watchface != old.watchface || settings.datafields != old.datafields
             || settings.isWatchfaceDataEnabled != old.isWatchfaceDataEnabled
         {
-            log("Garmin watchface or data field changed, re-registering devices")
+            log("Garmin watchface or data fields changed, re-registering devices")
             registerDevices(devices)
         }
         triggerWatchStateUpdate(triggeredBy: "Settings")
@@ -263,7 +264,7 @@ public final class GarminSmartwatchManager: NSObject {
     // MARK: - Device & App Registration
 
     /// Registers the given devices for ConnectIQ events (device status changes) and watch app messages.
-    /// It also creates and registers watch apps (watchface + data field) for each device.
+    /// It also creates and registers watch apps (watchface + data fields) for each device.
     /// - Parameter devices: The devices to register.
     private func registerDevices(_ devices: [IQDevice]) {
         guard !isDeleted else { return }
@@ -289,10 +290,11 @@ public final class GarminSmartwatchManager: NSObject {
                 log("Garmin watchface data disabled, watchface not registered")
             }
 
-            // Always register datafield (if configured)
-            if let datafieldUUID = currentDatafield.datafieldUUID,
-               let datafieldApp = IQApp(uuid: datafieldUUID, store: UUID(), device: device)
-            {
+            // Every chosen datafield, whether or not the watchface gets data
+            for datafield in currentDatafields {
+                guard let datafieldUUID = datafield.datafieldUUID,
+                      let datafieldApp = IQApp(uuid: datafieldUUID, store: UUID(), device: device)
+                else { continue }
                 log("Registered Garmin \(appDetailedName(for: datafieldUUID))")
                 watchApps.append(datafieldApp)
                 connectIQClient?.registerApp(datafieldApp, delegate: self)
@@ -438,7 +440,7 @@ public final class GarminSmartwatchManager: NSObject {
     /// sent again only when what it gets changes. Hashed as a string: `Data`'s own hash covers
     /// only its first 80 bytes, so a change further in would look unchanged.
     private func appPayload(_ state: Any, for app: IQApp) -> (payload: Any, hash: Int) {
-        let payload = GarminWatchState.payload(state, for: payloadContent(for: app))
+        let payload = GarminWatchState.payload(state, for: chosenApp(for: app.uuid))
         let sorted = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         return (payload, sorted?.base64EncodedString().hashValue ?? 0)
     }

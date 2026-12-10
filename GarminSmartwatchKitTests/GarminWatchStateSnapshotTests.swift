@@ -459,6 +459,79 @@ import Testing
         #expect(GarminWatchState.formattedIOB(0) == 0)
         #expect(GarminWatchState.formattedIOB(2.46) == 2.5)
     }
+
+    // MARK: History per watch app
+
+    /// The state as it is read for `settings` and sent, then as `app` gets it.
+    private func sent(_ settings: GarminWatchSettings, to app: GarminChosenApp?, history: [StoredGlucoseSample]) throws -> [[String: Any]] {
+        var options = options
+        options.historySpan = settings.historySpan
+        options.historySpacing = settings.historySpacing
+        options.maxEntries = nil
+        let states = GarminWatchState.states(from: hostData(history: history), options: options, now: now)
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(states))
+        return try #require(GarminWatchState.payload(json, for: app) as? [[String: Any]])
+    }
+
+    @Test("History is read as far back as the chosen app that reaches furthest") func historyReadForAllApps() {
+        var settings = GarminWatchSettings()
+        settings.watchface = .trio
+        settings.datafields = [.trio]
+        #expect(settings.historySpan == 0, "Nothing chosen shows history")
+        settings.datafields = [.trio, .loopgraph]
+        #expect(settings.historySpan == 2 * 60 * 60)
+        #expect(settings.historySpacing == 5 * 60)
+        settings.watchface = .swissalpine
+        settings.datafields = []
+        #expect(settings.historySpan == 2 * 60 * 60, "The watchface's own, as before")
+    }
+
+    @Test("Each app gets only its own history: LoopGraph 2 h and 24 at most, the Trio watchface and datafields none")
+    func historyPerApp() throws {
+        var settings = GarminWatchSettings()
+        settings.watchface = .trio
+        settings.datafields = [.trio, .swissalpine, .loopgraph]
+        // 3 hours of 1-minute readings.
+        let readings = series(every: 1, for: 180)
+
+        let loopGraph = try sent(settings, to: .datafield(.loopgraph), history: readings)
+        #expect(loopGraph.count == 24, "The newest and 23 older, as for SwissAlpine")
+        let ages = loopGraph.dropFirst().compactMap { ($0["sgv"] as? NSNumber)?.intValue }.map { $0 - 100 }
+        #expect(ages == (1 ... 23).map { $0 * 5 }, "5 minutes apart, all within 2 h")
+
+        for app in [GarminChosenApp.watchface(.trio), .datafield(.trio), .datafield(.swissalpine)] {
+            #expect(try sent(settings, to: app, history: readings).count == 1, "\(app.logName) gets the newest only")
+        }
+        // Without a limit when read: 2 h of readings 5 minutes apart is the newest and 23 more.
+        #expect(try sent(settings, to: nil, history: readings).count == 24, "An app the settings don't name gets all that was read")
+    }
+
+    @Test("The SwissAlpine watchface gets the same history as before, whatever else is chosen") func historyWatchfaceUnchanged() throws {
+        var alone = GarminWatchSettings()
+        alone.watchface = .swissalpine
+        alone.datafields = []
+        var withLoopGraph = alone
+        withLoopGraph.datafields = [.loopgraph]
+        let readings = series(every: 1, for: 180)
+
+        let before = try sent(alone, to: .watchface(.swissalpine), history: readings)
+        let after = try sent(withLoopGraph, to: .watchface(.swissalpine), history: readings)
+        #expect(before.count == 24)
+        #expect(after.map { $0["sgv"] as? NSNumber } == before.map { $0["sgv"] as? NSNumber })
+    }
+
+    @Test("LoopGraph gets the forecast cone and the values every app shows, not the display choices")
+    func loopGraphPayload() throws {
+        #expect(GarminDatafield.loopgraph.payloadContent == .forecast)
+        var host = hostData(history: [reading(minutesAgo: 0, 110)])
+        host.loopState.predictedGlucose = [curve([110, 112, 114])]
+        let states = GarminWatchState.states(from: host, options: options, now: now)
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(states))
+        let first = try #require((GarminWatchState.payload(json, for: .datafield(.loopgraph)) as? [[String: Any]])?.first)
+        #expect(first["forecastDate"] != nil && first["forecastLow"] != nil && first["forecastHigh"] != nil)
+        #expect(first["displayPrimaryAttributeChoice"] == nil && first["glucoseColorScheme"] == nil)
+        #expect(first["sgv"] != nil && first["glucoseDate"] != nil)
+    }
 }
 
 @Suite("Garmin settings and devices") struct GarminStateTests {
@@ -466,7 +539,7 @@ import Testing
         let manager = GarminSmartwatchManager()
         var settings = GarminWatchSettings()
         settings.watchface = .swissalpine
-        settings.datafield = .none
+        settings.datafields = []
         settings.primaryAttributeChoice = .isf
         settings.secondaryAttributeChoice = .eventualBG
         settings.glucoseColorScheme = .dynamicColor
@@ -486,7 +559,7 @@ import Testing
         let saved = Data(#"{"watchface":"swissalpine","datafield":"none","primaryAttributeChoice":"isf","secondaryAttributeChoice":"eventualBG"}"#.utf8)
         let settings = try JSONDecoder().decode(GarminWatchSettings.self, from: saved)
         #expect(settings.watchface == .swissalpine)
-        #expect(settings.datafield == GarminDatafield.none)
+        #expect(settings.datafields.isEmpty, "None, saved when only one could be chosen, is no datafield")
         #expect(settings.primaryAttributeChoice == .isf)
         #expect(settings.secondaryAttributeChoice == .eventualBG)
         #expect(settings.glucoseColorScheme == .staticColor)
@@ -500,22 +573,75 @@ import Testing
         let saved = Data(#"{"watchface":"retired","datafield":"swissalpine","glucoseColorScheme":"dynamic","isWatchfaceDataEnabled":false}"#.utf8)
         let settings = try JSONDecoder().decode(GarminWatchSettings.self, from: saved)
         #expect(settings.watchface == .trio)
-        #expect(settings.datafield == .swissalpine)
+        #expect(settings.datafields == [.swissalpine], "The single choice saved before becomes the list")
         #expect(settings.glucoseColorScheme == .dynamicColor)
         #expect(settings.isWatchfaceDataEnabled == false)
+
+        // An old single datafield that no longer exists: the default, not none.
+        let retired = Data(#"{"datafield":"retired"}"#.utf8)
+        #expect(try JSONDecoder().decode(GarminWatchSettings.self, from: retired).datafields == [.trio])
     }
 
-    @Test("Each watch app reads only its own part of the payload; the settings count the chosen watchface and datafield") func payloadContent() {
+    @Test("Several datafields are saved as a list, with the old single key for a downgrade") func datafieldsSaved() throws {
+        var settings = GarminWatchSettings()
+        settings.datafields = [.swissalpine, .trio]
+        var json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])
+        #expect(json["datafields"] as? [String] == ["swissalpine", "trio"])
+        #expect(json["datafield"] as? String == "swissalpine", "An older version reads the first one")
+        #expect(try JSONDecoder().decode(GarminWatchSettings.self, from: JSONEncoder().encode(settings)) == settings)
+
+        settings.datafields = []
+        json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])
+        #expect(json["datafields"] as? [String] == [])
+        #expect(json["datafield"] as? String == "none")
+    }
+
+    @Test("The list wins over the old key; none, repeats and unknown datafields are dropped") func datafieldsDecoded() throws {
+        let both = Data(#"{"datafields":["trio","swissalpine"],"datafield":"trio"}"#.utf8)
+        #expect(try JSONDecoder().decode(GarminWatchSettings.self, from: both).datafields == [.trio, .swissalpine])
+        let messy = Data(#"{"datafields":["trio","none","trio"]}"#.utf8)
+        #expect(try JSONDecoder().decode(GarminWatchSettings.self, from: messy).datafields == [.trio])
+        // As a later version may save: one this version doesn't know leaves the others.
+        let unknown = Data(#"{"datafields":["swissalpine","retired","trio"],"datafield":"swissalpine"}"#.utf8)
+        #expect(try JSONDecoder().decode(GarminWatchSettings.self, from: unknown).datafields == [.swissalpine, .trio])
+        #expect(try JSONDecoder().decode(GarminWatchSettings.self, from: Data("{}".utf8)).datafields == [.trio], "The default")
+    }
+
+    @Test("Toggling adds a datafield at the end or removes it; none is never added") func toggleDatafield() {
+        var settings = GarminWatchSettings()
+        #expect(settings.datafields == [.trio])
+        settings.toggleDatafield(.swissalpine)
+        #expect(settings.datafields == [.trio, .swissalpine])
+        settings.toggleDatafield(.trio)
+        #expect(settings.datafields == [.swissalpine])
+        settings.toggleDatafield(.none)
+        #expect(settings.datafields == [.swissalpine])
+        #expect(GarminDatafield.selectableCases == [.trio, .swissalpine, .loopgraph])
+    }
+
+    @Test("For a downgrade, the old key never names LoopGraph: the first Trio or SwissAlpine, or none") func legacyKeySkipsLoopGraph() throws {
+        func legacy(_ datafields: [GarminDatafield]) throws -> String? {
+            var settings = GarminWatchSettings()
+            settings.datafields = datafields
+            let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any]
+            return json?["datafield"] as? String
+        }
+        #expect(try legacy([.loopgraph, .swissalpine]) == "swissalpine")
+        #expect(try legacy([.loopgraph]) == "none")
+    }
+
+    @Test("Each watch app reads only its own part of the payload; the settings count the chosen watchface and datafields") func payloadContent() {
         for watchface in GarminWatchface.allCases {
             #expect(watchface.payloadContent == [.attributes, .colorScheme])
         }
         #expect(GarminDatafield.trio.payloadContent == .attributes)
         #expect(GarminDatafield.swissalpine.payloadContent == .attributes)
+        #expect(GarminDatafield.loopgraph.payloadContent == .forecast)
         #expect(GarminDatafield.none.payloadContent.isEmpty)
 
         var settings = GarminWatchSettings()
         settings.watchface = .complication
-        settings.datafield = .none
+        settings.datafields = []
         #expect(settings.payloadContent == [.attributes, .colorScheme])
         // Send to Watchface off only while switching: the watchface still counts.
         settings.isWatchfaceDataEnabled = false

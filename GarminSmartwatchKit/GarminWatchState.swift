@@ -405,15 +405,35 @@ public extension GarminWatchState {
     /// it's sent or not.
     static func history(after readings: [StoredGlucoseSample], options: DisplayOptions) -> [StoredGlucoseSample] {
         guard let latest = readings.first else { return [] }
-        let limit = options.maxEntries.map { $0 - 1 } ?? .max
-        var sent: [StoredGlucoseSample] = []
-        var lastSent = latest.startDate
-        for reading in readings.dropFirst() {
+        let older = Array(readings.dropFirst())
+        return historyIndexes(
+            older.map(\.startDate),
+            newest: latest.startDate,
+            span: options.historySpan,
+            spacing: options.historySpacing,
+            maxEntries: options.maxEntries
+        ).map { older[$0] }
+    }
+
+    /// Which of `dates` (newest first, all before `newest`) to send, as their indexes:
+    /// see `history(after:options:)`. Also picks each app's part of what was read for
+    /// all of them (`payload(_:for:)`).
+    static func historyIndexes(
+        _ dates: [Date],
+        newest: Date,
+        span: TimeInterval,
+        spacing: TimeInterval,
+        maxEntries: Int?
+    ) -> [Int] {
+        let limit = maxEntries.map { $0 - 1 } ?? .max
+        var sent: [Int] = []
+        var lastSent = newest
+        for (index, date) in dates.enumerated() {
             guard sent.count < limit else { break }
-            guard latest.startDate.timeIntervalSince(reading.startDate) < options.historySpan else { break }
-            guard lastSent.timeIntervalSince(reading.startDate) >= options.historySpacing - historySpacingTolerance else { continue }
-            sent.append(reading)
-            lastSent = reading.startDate
+            guard newest.timeIntervalSince(date) < span else { break }
+            guard lastSent.timeIntervalSince(date) >= spacing - historySpacingTolerance else { continue }
+            sent.append(index)
+            lastSent = date
         }
         return sent
     }
@@ -531,14 +551,35 @@ extension GarminWatchState {
         return Set(keys.map(\.rawValue))
     }
 
-    /// The payload as a watch app that reads `content` gets it: the optional parts
-    /// it doesn't read are left out, so it gets no more than it uses.
-    static func payload(_ payload: Any, for content: GarminPayloadContent) -> Any {
-        guard var states = payload as? [[String: Any]], var first = states.first else { return payload }
-        for key in keys(for: GarminPayloadContent.all.subtracting(content)) {
+    /// The payload as `app` gets it, so it gets no more than it uses: the optional parts
+    /// it doesn't read are left out, and of the history read for all the chosen apps it
+    /// gets only its own span, spacing and number of entries. An app the settings
+    /// don't name (`nil`) gets everything.
+    static func payload(_ payload: Any, for app: GarminChosenApp?) -> Any {
+        guard let states = payload as? [[String: Any]], var first = states.first else { return payload }
+        for key in keys(for: GarminPayloadContent.all.subtracting(app?.payloadContent ?? .all)) {
             first.removeValue(forKey: key)
         }
-        states[0] = first
-        return states
+        let older = Array(states.dropFirst())
+        guard let app else { return [first] + older }
+        return [first] + history(older, after: first, for: app)
+    }
+
+    /// The history entries `app` takes, chosen from `entries` as `history(after:options:)`
+    /// chooses readings. All of them when a date is missing, as nothing can be measured.
+    private static func history(_ entries: [[String: Any]], after first: [String: Any], for app: GarminChosenApp) -> [[String: Any]] {
+        guard app.historySpan > 0, !entries.isEmpty else { return [] }
+        func date(_ key: CodingKeys, in entry: [String: Any]) -> Date? {
+            (entry[key.rawValue] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
+        }
+        let dates = entries.compactMap { date(.date, in: $0) }
+        guard let newest = date(.glucoseDate, in: first), dates.count == entries.count else { return entries }
+        return historyIndexes(
+            dates,
+            newest: newest,
+            span: app.historySpan,
+            spacing: app.historySpacing,
+            maxEntries: app.maxEntries
+        ).map { entries[$0] }
     }
 }

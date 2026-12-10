@@ -86,7 +86,8 @@ struct GarminSettingsView: View {
 
             devicesSection
             watchAppSection
-            // Only what the chosen watchface and datafield read.
+            datafieldsSection
+            // Only what the chosen watchface and datafields read.
             if !content.isDisjoint(with: [.attributes, .colorScheme]) {
                 displaySection
             }
@@ -176,17 +177,41 @@ struct GarminSettingsView: View {
                 confirmingWatchfaceSwitch = true
             }
             Toggle(LocalizedString("Send to Watchface", comment: "Garmin settings: watchface data toggle"), isOn: $model.settings.isWatchfaceDataEnabled)
-            Picker(LocalizedString("Datafield", comment: "Garmin settings: datafield picker"), selection: $model.settings.datafield) {
-                ForEach(GarminDatafield.allCases) { Text($0.displayName).tag($0) }
-            }
         } header: {
             Text(LocalizedString("Watch Apps", comment: "Garmin settings: watch apps section"))
         } footer: {
-            Text(LocalizedString("Turn off Send to Watchface to use only a datafield. Complication is a watch app that puts the values in any watchface's complications.", comment: "Garmin settings: watch apps footer"))
+            Text(LocalizedString("Turn off Send to Watchface to use only datafields. Complication is a watch app that puts the values in any watchface's complications.", comment: "Garmin settings: watch apps footer"))
         }
     }
 
-    /// What the chosen watchface and datafield read. The watchface counts even while
+    /// A checkmark row per datafield: any of them, or none.
+    private var datafieldsSection: some View {
+        Section {
+            ForEach(GarminDatafield.selectableCases) { datafield in
+                let isChosen = model.settings.datafields.contains(datafield)
+                Button {
+                    model.settings.toggleDatafield(datafield)
+                } label: {
+                    HStack {
+                        Text(datafield.displayName)
+                            .foregroundStyle(Color.primary)
+                        Spacer()
+                        if isChosen {
+                            Image(systemName: "checkmark")
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+                }
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+            }
+        } header: {
+            Text(LocalizedString("Datafields", comment: "Garmin settings: datafields section"))
+        } footer: {
+            Text(LocalizedString("Choose the datafields you use in activities on the watch, or none. LoopGraph isn't in the Connect IQ store: build it from its source and install it on the watch yourself.", comment: "Garmin settings: datafields footer"))
+        }
+    }
+
+    /// What the chosen watchface and datafields read. The watchface counts even while
     /// Send to Watchface is off, so the settings don't vanish during a switch.
     private var content: GarminPayloadContent { model.settings.payloadContent }
 
@@ -218,15 +243,14 @@ struct GarminSettingsView: View {
         }
     }
 
-    /// The chosen watchface and datafield that show the Primary and Secondary Value.
+    /// The chosen watchface and datafields that show the Primary and Secondary Value.
     private var attributeApps: [String] {
         var apps: [String] = []
         let watchface = model.settings.watchface
         if watchface.payloadContent.contains(.attributes) {
             apps.append(String(format: LocalizedString("%@ (watchface)", comment: "Garmin settings: a watchface in the display footer"), watchface.displayName))
         }
-        let datafield = model.settings.datafield
-        if datafield.payloadContent.contains(.attributes) {
+        for datafield in model.settings.datafields where datafield.payloadContent.contains(.attributes) {
             apps.append(String(format: LocalizedString("%@ (datafield)", comment: "Garmin settings: a datafield in the display footer"), datafield.displayName))
         }
         return apps
