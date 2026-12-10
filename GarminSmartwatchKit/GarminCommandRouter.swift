@@ -2,7 +2,8 @@
 //  GarminCommandRouter.swift
 //  GarminSmartwatchKit
 //
-//  From Tai's GarminCommandRouter (mountrcg/Tai, MIT), for the plugin.
+//  From mountrcg/Tai's GarminCommandRouter (MIT).
+//  https://github.com/mountrcg/Tai
 //
 
 import Foundation

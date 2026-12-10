@@ -2,7 +2,8 @@
 //  GarminCommandProcessor.swift
 //  GarminSmartwatchKit
 //
-//  From Tai's WatchCommandProcessor (mountrcg/Tai, MIT), for the plugin.
+//  From mountrcg/Tai's WatchCommandProcessor (MIT).
+//  https://github.com/mountrcg/Tai
 //
 
 import Foundation

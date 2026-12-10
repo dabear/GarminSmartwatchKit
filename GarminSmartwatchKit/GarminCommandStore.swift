@@ -2,7 +2,7 @@
 //  GarminCommandStore.swift
 //  GarminSmartwatchKit
 //
-//  What the watch insulin commands must remember across app launches.
+//  Copyright © 2026 LoopKit Authors. All rights reserved.
 //
 
 import Foundation
