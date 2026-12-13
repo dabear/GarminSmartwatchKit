@@ -46,6 +46,7 @@
 		F1B907955DA9FFE3E6E438E7 /* GarminDeliveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06526F543313E60BCC731CE6 /* GarminDeliveryTests.swift */; };
 		F571508EBABD0DE285D6AD9C /* GarminSmartwatchKitUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 112DEBCE83691EF76D811686 /* GarminSmartwatchKitUI.framework */; };
 		F8B5EDF8B535E8291346DCF0 /* ConnectIQ in Frameworks */ = {isa = PBXBuildFile; productRef = 37B29757D3E6242E73ED60B6 /* ConnectIQ */; };
+		F92AA15E6973E932ED3F6C0D /* GarminCommandProcessorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EEA848DBBF332512D52D4FD /* GarminCommandProcessorTests.swift */; };
 		FABDFC9E2727427535C69CF9 /* LoopKitUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5713D1B76F19E19036C5890 /* LoopKitUI.framework */; };
 		FC53B38EF59C89B25365F40A /* LocalizedString.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4064CF22ABF271B91CB57D4A /* LocalizedString.swift */; };
 /* End PBXBuildFile section */
@@ -133,6 +134,7 @@
 		81C47ACCE51A829ABAB17EBB /* GarminWatchSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GarminWatchSettingsTests.swift; sourceTree = "<group>"; };
 		854AF36E1DA060822063BF89 /* GarminWatchStateSnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GarminWatchStateSnapshotTests.swift; sourceTree = "<group>"; };
 		8C3C618B6F31E5C3C7B4997D /* GarminThreadingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GarminThreadingTests.swift; sourceTree = "<group>"; };
+		8EEA848DBBF332512D52D4FD /* GarminCommandProcessorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GarminCommandProcessorTests.swift; sourceTree = "<group>"; };
 		C5713D1B76F19E19036C5890 /* LoopKitUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = LoopKitUI.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		CA582A3AD33ED86D480120EC /* GarminCommandEnvelopeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GarminCommandEnvelopeTests.swift; sourceTree = "<group>"; };
 		D5C2C511BCBA9578BB374CDD /* GarminCommandRequestCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GarminCommandRequestCacheTests.swift; sourceTree = "<group>"; };
@@ -251,6 +253,7 @@
 				0ADA1B44113C2086C5064318 /* GarminCommandAppTests.swift */,
 				CA582A3AD33ED86D480120EC /* GarminCommandEnvelopeTests.swift */,
 				25DA6FF5BAEE4B82F873D77B /* GarminCommandMemoryStore.swift */,
+				8EEA848DBBF332512D52D4FD /* GarminCommandProcessorTests.swift */,
 				D5C2C511BCBA9578BB374CDD /* GarminCommandRequestCacheTests.swift */,
 				6392D7D6734286C1C134E326 /* GarminCommandRouterTests.swift */,
 				E36AE126DA48245C0A37B30C /* GarminCommandStoreTests.swift */,
@@ -452,6 +455,7 @@
 				EFC224DAE2430A3B75E29B3C /* GarminCommandAppTests.swift in Sources */,
 				2F1FA8EB8DC1D13263898971 /* GarminCommandEnvelopeTests.swift in Sources */,
 				2A9160A1F984AB5BA11E3FEC /* GarminCommandMemoryStore.swift in Sources */,
+				F92AA15E6973E932ED3F6C0D /* GarminCommandProcessorTests.swift in Sources */,
 				63D76573DFA5F7006A584A0E /* GarminCommandRequestCacheTests.swift in Sources */,
 				5CB019EA7FA9249BAF55DE73 /* GarminCommandRouterTests.swift in Sources */,
 				B2F51FDF2E35B898DB509DD1 /* GarminCommandStoreTests.swift in Sources */,
