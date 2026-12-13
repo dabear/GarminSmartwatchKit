@@ -353,6 +353,52 @@ public enum GarminChosenApp: Equatable, Sendable {
     }
 }
 
+// MARK: - Command app
+
+/// Connect IQ watch app that sends commands next to a Trio or SwissAlpine watchface.
+public enum GarminWatchControls {
+    public static let displayName = "Trio-WatchControls"
+    public static let appUUID = UUID(uuidString: "d504737e-8315-48d4-b07e-4c421ffb6f54")
+}
+
+/// The one watch app allowed to send commands; with both command apps installed, both
+/// would otherwise prompt. The raw values are the `owner` the watch apps read.
+/// From mountrcg/Tai (MIT): https://github.com/mountrcg/Tai
+public enum GarminCommandApp: String, Sendable {
+    case complication
+    case watchControls
+    case none
+
+    /// The watchface choice decides, since Complication then runs in the watchface slot;
+    /// only while it gets data, as it isn't registered otherwise.
+    public init(_ settings: GarminWatchSettings) {
+        if settings.watchface == .complication, settings.isWatchfaceDataEnabled {
+            self = .complication
+        } else {
+            self = settings.isCommandControlEnabled ? .watchControls : .none
+        }
+    }
+
+    public var appUUID: UUID? {
+        switch self {
+        case .complication: return GarminWatchface.complication.watchfaceUUID
+        case .watchControls: return GarminWatchControls.appUUID
+        case .none: return nil
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .complication: return GarminWatchface.complication.displayName
+        case .watchControls: return GarminWatchControls.displayName
+        case .none: return LocalizedString("None", comment: "Garmin command app: none")
+        }
+    }
+
+    /// Both command apps, whichever is current.
+    public static let appUUIDs = Set([GarminWatchface.complication.watchfaceUUID, GarminWatchControls.appUUID].compactMap { $0 })
+}
+
 // MARK: - Settings
 
 /// The plugin's settings, saved in its `rawState`.
@@ -370,6 +416,9 @@ public struct GarminWatchSettings: Codable, Hashable, Sendable {
     /// Today by default, as Trio's home stats panel.
     public var timeInRangePeriod: GarminTimeInRangePeriod = .today
     public var timeInRangeTarget: GarminTimeInRangeTarget = .standard
+    /// Lets the command app send carb, override and temp target commands. Off until the
+    /// user turns it on.
+    public var isCommandControlEnabled: Bool = false
 
     public init() {}
 
@@ -443,6 +492,8 @@ public struct GarminWatchSettings: Codable, Hashable, Sendable {
         isTimeInRangeEnabled = value(.isTimeInRangeEnabled, or: defaults.isTimeInRangeEnabled)
         timeInRangePeriod = value(.timeInRangePeriod, or: defaults.timeInRangePeriod)
         timeInRangeTarget = value(.timeInRangeTarget, or: defaults.timeInRangeTarget)
+        // Missing (saved by an older version) or unreadable: commands stay off.
+        isCommandControlEnabled = value(.isCommandControlEnabled, or: false)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -460,6 +511,7 @@ public struct GarminWatchSettings: Codable, Hashable, Sendable {
         try container.encode(isTimeInRangeEnabled, forKey: .isTimeInRangeEnabled)
         try container.encode(timeInRangePeriod, forKey: .timeInRangePeriod)
         try container.encode(timeInRangeTarget, forKey: .timeInRangeTarget)
+        try container.encode(isCommandControlEnabled, forKey: .isCommandControlEnabled)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -475,6 +527,7 @@ public struct GarminWatchSettings: Codable, Hashable, Sendable {
         case isTimeInRangeEnabled
         case timeInRangePeriod
         case timeInRangeTarget
+        case isCommandControlEnabled
     }
 }
 
