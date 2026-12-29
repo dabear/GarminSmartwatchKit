@@ -29,8 +29,11 @@ import Testing
         """
         let settings = try decode(json)
 
-        #expect(settings.watchface == .complication)
-        #expect(settings.datafields == [.trio])
+        #expect(settings.watchface == .trio, "Complication is now a watch app")
+        #expect(settings.watchApp == .complication)
+        #expect(settings.isWatchAppEnabled)
+        #expect(settings.isWatchfaceDataEnabled == false)
+        #expect(settings.datafield == .trio)
         #expect(settings.primaryAttributeChoice == .sensRatio)
         #expect(settings.isCommandControlEnabled == false)
     }
@@ -47,7 +50,7 @@ import Testing
     func roundTrip() throws {
         var settings = GarminWatchSettings()
         settings.watchface = .swissalpine
-        settings.datafields = [.loopgraph, .trio]
+        settings.datafield = .loopgraph
         settings.isCommandControlEnabled = true
 
         let decoded = try JSONDecoder().decode(GarminWatchSettings.self, from: JSONEncoder().encode(settings))

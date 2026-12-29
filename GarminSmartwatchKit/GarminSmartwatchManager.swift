@@ -42,7 +42,7 @@ extension ConnectIQ: GarminConnectIQClient {
 ///
 /// It only shows data: it asks the host for no actions, so nothing goes from the
 /// watch to the host. It sends the host's glucose, loop status and therapy values
-/// to the chosen Connect IQ watchface or watch app and datafields, built only from
+/// to the chosen Connect IQ watchface, watch app and datafield, built only from
 /// what it reads from the host. Devices and settings are saved in its `rawState`.
 public final class GarminSmartwatchManager: NSObject {
     public static let pluginIdentifier = "GarminSmartwatchManager"
@@ -203,7 +203,7 @@ public final class GarminSmartwatchManager: NSObject {
     // MARK: - Settings Helpers
 
     private var currentWatchface: GarminWatchface { settings.watchface }
-    private var currentDatafields: [GarminDatafield] { settings.datafields }
+    private var currentDatafield: GarminDatafield { settings.datafield }
     private var isWatchfaceDataEnabled: Bool { settings.isWatchfaceDataEnabled }
 
     /// Which of the chosen watch apps `uuid` is; `nil` for an app the settings don't name.
@@ -211,11 +211,12 @@ public final class GarminSmartwatchManager: NSObject {
     func chosenApp(for uuid: UUID?) -> GarminChosenApp? {
         guard let uuid else { return nil }
         if uuid == currentWatchface.watchfaceUUID { return .watchface(currentWatchface) }
-        if let datafield = currentDatafields.first(where: { $0.datafieldUUID == uuid }) { return .datafield(datafield) }
+        if settings.isWatchAppEnabled, uuid == settings.watchApp.appUUID { return .watchApp(settings.watchApp) }
+        if uuid == currentDatafield.datafieldUUID { return .datafield(currentDatafield) }
         return nil
     }
 
-    /// Returns the display name for an app UUID (watchface or datafield).
+    /// Returns the display name for an app UUID (watchface, watch app or datafield).
     private func appDisplayName(for uuid: UUID) -> String {
         chosenApp(for: uuid)?.logName ?? "unknown app"
     }
@@ -252,10 +253,11 @@ public final class GarminSmartwatchManager: NSObject {
 
     /// Re-registers when the watch apps change; resends when what they show changes.
     private func settingsDidChange(from old: GarminWatchSettings) {
-        if settings.watchface != old.watchface || settings.datafields != old.datafields
+        if settings.watchface != old.watchface || settings.datafield != old.datafield
             || settings.isWatchfaceDataEnabled != old.isWatchfaceDataEnabled
+            || settings.isWatchAppEnabled != old.isWatchAppEnabled || settings.watchApp != old.watchApp
         {
-            log("Garmin watchface or data fields changed, re-registering devices")
+            log("Garmin watch apps changed, re-registering devices")
             registerDevices(devices)
         }
         triggerWatchStateUpdate(triggeredBy: "Settings")
@@ -264,7 +266,7 @@ public final class GarminSmartwatchManager: NSObject {
     // MARK: - Device & App Registration
 
     /// Registers the given devices for ConnectIQ events (device status changes) and watch app messages.
-    /// It also creates and registers watch apps (watchface + data fields) for each device.
+    /// It also creates and registers watch apps (watchface, watch app and datafield) for each device.
     /// - Parameter devices: The devices to register.
     private func registerDevices(_ devices: [IQDevice]) {
         guard !isDeleted else { return }
@@ -290,11 +292,20 @@ public final class GarminSmartwatchManager: NSObject {
                 log("Garmin watchface data disabled, watchface not registered")
             }
 
-            // Every chosen datafield, whether or not the watchface gets data
-            for datafield in currentDatafields {
-                guard let datafieldUUID = datafield.datafieldUUID,
-                      let datafieldApp = IQApp(uuid: datafieldUUID, store: UUID(), device: device)
-                else { continue }
+            // The watch app if enabled, whether or not the watchface gets data
+            if settings.isWatchAppEnabled,
+               let watchAppUUID = settings.watchApp.appUUID,
+               let watchApp = IQApp(uuid: watchAppUUID, store: UUID(), device: device)
+            {
+                log("Registered Garmin \(appDetailedName(for: watchAppUUID))")
+                watchApps.append(watchApp)
+                connectIQClient?.registerApp(watchApp, delegate: self)
+            }
+
+            // The datafield, whether or not the watchface gets data
+            if let datafieldUUID = currentDatafield.datafieldUUID,
+               let datafieldApp = IQApp(uuid: datafieldUUID, store: UUID(), device: device)
+            {
                 log("Registered Garmin \(appDetailedName(for: datafieldUUID))")
                 watchApps.append(datafieldApp)
                 connectIQClient?.registerApp(datafieldApp, delegate: self)
