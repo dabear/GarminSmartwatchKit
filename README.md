@@ -9,11 +9,12 @@ It is derived from Trio's `GarminManager`, `GarminWatchState` and `GarminWatchSe
 ## What it does
 
 - Sends glucose (with 2 h of history for SwissAlpine, the complication app and LoopGraph, readings at least 5 minutes apart whatever the CGM, 24 entries at most), trend, delta, IOB, COB, last loop, temp or scheduled basal, ISF, eventual glucose, sensitivity ratio and target to:
-  - a watchface or watch app: Trio, SwissAlpine, or Complication;
-  - any of the datafields: Trio, SwissAlpine, [LoopGraph](https://github.com/elnjensen/LoopGraphDatafield) (Eric Jensen; not in the Connect IQ store, built and installed by the user), or none.
+  - a watchface: Trio, SwissAlpine, or none;
+  - one watch app, next to the watchface or instead of it: Trio Complication, or none;
+  - one datafield: Trio, SwissAlpine, [LoopGraph](https://github.com/elnjensen/LoopGraphDatafield) (Eric Jensen; not in the Connect IQ store, built and installed by the user), or none.
 - Each watch app gets only the parts it reads (LoopGraph: the forecast cone), and history only if it shows it.
 - **Display only:** it declares `glucose`, `history`, `loopStatus` and `therapy`, and no remote actions. Nothing goes from the watch to the host.
-- Settings: watches (chosen in Garmin Connect), watch apps, display values and glucose colours.
+- Settings: watches (chosen in Garmin Connect), watchface, datafield, watch app, display values, glucose colours and time in range. Trio Complication saved as the watchface by an earlier version becomes the watch app, with no watchface.
 - Logs go to the host's device log.
 
 ## Using it

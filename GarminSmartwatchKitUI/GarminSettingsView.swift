@@ -57,6 +57,30 @@ final class GarminSettingsModel: ObservableObject {
     }
 }
 
+/// An info button's sheet: one card of short paragraphs.
+private struct GarminHelpView: View {
+    let title: String
+    let paragraphs: [String]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(paragraphs, id: \.self) { Text($0) }
+                }
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(LocalizedString("Done", comment: "Garmin help: close")) { dismiss() }
+            }
+        }
+    }
+}
+
 struct GarminSettingsView: View {
     @ObservedObject var model: GarminSettingsModel
     /// The host's (`SmartwatchManagerUI`): closes the settings.
@@ -85,9 +109,10 @@ struct GarminSettingsView: View {
             }
 
             devicesSection
+            watchfaceSection
+            datafieldSection
             watchAppSection
-            datafieldsSection
-            // Only what the chosen watchface and datafields read.
+            // Only what the chosen watchface, watch app and datafield read.
             if !content.isDisjoint(with: [.attributes, .colorScheme]) {
                 displaySection
             }
@@ -148,7 +173,7 @@ struct GarminSettingsView: View {
         Section {
             ForEach(model.devices, id: \.uuid) { device in
                 // One text view: the swipe has less layout to get out of step with.
-                Text("\(device.friendlyName ?? "")\n\(Text(device.modelName ?? "").font(.footnote).foregroundStyle(.secondary))")
+                deviceLabel(device)
                     .contextMenu {
                         Button(role: .destructive) {
                             model.removeDevice(device)
@@ -166,52 +191,99 @@ struct GarminSettingsView: View {
         }
     }
 
-    private var watchAppSection: some View {
+    /// The model on a second line, only when the watch's name isn't the model already.
+    private func deviceLabel(_ device: IQDevice) -> Text {
+        let name = device.friendlyName ?? device.modelName ?? ""
+        guard let model = device.modelName, !model.isEmpty, model != name else {
+            return Text(verbatim: name)
+        }
+        return Text("\(name)\n\(Text(verbatim: model).font(.footnote).foregroundStyle(.secondary))")
+    }
+
+    private var watchfaceSection: some View {
         Section {
             Picker(LocalizedString("Watchface", comment: "Garmin settings: watchface picker"), selection: $model.settings.watchface) {
-                ForEach(GarminWatchface.allCases) { Text($0.displayName).tag($0) }
+                Text(LocalizedString("None", comment: "Garmin settings: no watchface")).tag(GarminWatchface.none)
+                ForEach(GarminWatchface.selectableCases) { Text($0.displayName).tag($0) }
             }
             .onChange(of: model.settings.watchface) { oldValue, newValue in
                 guard oldValue != newValue else { return }
                 model.settings.isWatchfaceDataEnabled = false
-                confirmingWatchfaceSwitch = true
+                confirmingWatchfaceSwitch = newValue != .none
             }
-            Toggle(LocalizedString("Send to Watchface", comment: "Garmin settings: watchface data toggle"), isOn: $model.settings.isWatchfaceDataEnabled)
+            if model.settings.watchface != .none {
+                Toggle(LocalizedString("Send to Watchface", comment: "Garmin settings: watchface data toggle"), isOn: $model.settings.isWatchfaceDataEnabled)
+            }
+            SettingDescription(text: Text(LocalizedString("The watchface that shows your glucose. Choose None if you use a different one.", comment: "Garmin settings: watchface description"))) {
+                GarminHelpView(
+                    title: LocalizedString("Watchface", comment: "Garmin watchface help: title"),
+                    paragraphs: [
+                        LocalizedString("Install Trio or Swissalpine from the Connect IQ store first. Both show your glucose and the values chosen under Display.", comment: "Garmin watchface help: the two watchfaces"),
+                        LocalizedString("After choosing another one here, switch the watchface on the watch too. Sending waits until you say it's done.", comment: "Garmin watchface help: switching"),
+                        LocalizedString("To see glucose on another watchface, choose Trio Complication under Watch App.", comment: "Garmin watchface help: another watchface")
+                    ]
+                )
+            }
         } header: {
-            Text(LocalizedString("Watch Apps", comment: "Garmin settings: watch apps section"))
-        } footer: {
-            Text(LocalizedString("Turn off Send to Watchface to use only datafields. Complication is a watch app that puts the values in any watchface's complications.", comment: "Garmin settings: watch apps footer"))
+            Text(LocalizedString("Watchface", comment: "Garmin settings: watchface section"))
         }
     }
 
-    /// A checkmark row per datafield: any of them, or none.
-    private var datafieldsSection: some View {
+    /// The watch app that gets data, `nil` for none.
+    private var chosenWatchApp: Binding<GarminWatchApp?> {
+        Binding(
+            get: { model.settings.isWatchAppEnabled ? model.settings.watchApp : nil },
+            set: { app in
+                // One change, so the apps are registered again only once.
+                var settings = model.settings
+                if let app { settings.watchApp = app }
+                settings.isWatchAppEnabled = app != nil
+                model.settings = settings
+            }
+        )
+    }
+
+    /// One watch app, whatever the watchface is, or none.
+    private var watchAppSection: some View {
         Section {
-            ForEach(GarminDatafield.selectableCases) { datafield in
-                let isChosen = model.settings.datafields.contains(datafield)
-                Button {
-                    model.settings.toggleDatafield(datafield)
-                } label: {
-                    HStack {
-                        Text(datafield.displayName)
-                            .foregroundStyle(Color.primary)
-                        Spacer()
-                        if isChosen {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(Color.accentColor)
-                        }
-                    }
-                }
-                .accessibilityAddTraits(isChosen ? .isSelected : [])
+            Picker(LocalizedString("Watch App", comment: "Garmin settings: watch app picker"), selection: chosenWatchApp) {
+                Text(LocalizedString("None", comment: "Garmin settings: no watch app")).tag(GarminWatchApp?.none)
+                ForEach(GarminWatchApp.selectableCases) { Text($0.displayName).tag(GarminWatchApp?.some($0)) }
+            }
+            SettingDescription(text: Text(LocalizedString("One app at a time, alongside any watchface.", comment: "Garmin settings: watch app description"))) {
+                GarminHelpView(title: LocalizedString("Watch App", comment: "Garmin watch app help: title"), paragraphs: [
+                    LocalizedString("Trio Complication shows glucose in a complication, a small data spot on your watchface.", comment: "Garmin watch app help: what Complication does"),
+                    LocalizedString("Install it from the Connect IQ store, then add it to your watchface on the watch. Not every watchface allows this.", comment: "Garmin watch app help: setting up Complication"),
+                    LocalizedString("Sending to a watchface as well may use more battery.", comment: "Garmin watch app help: battery")
+                ])
             }
         } header: {
-            Text(LocalizedString("Datafields", comment: "Garmin settings: datafields section"))
-        } footer: {
-            Text(LocalizedString("Choose the datafields you use in activities on the watch, or none. LoopGraph isn't in the Connect IQ store: build it from its source and install it on the watch yourself.", comment: "Garmin settings: datafields footer"))
+            Text(LocalizedString("Watch App", comment: "Garmin settings: watch app section"))
         }
     }
 
-    /// What the chosen watchface and datafields read. The watchface counts even while
+    private var datafieldSection: some View {
+        Section {
+            Picker(LocalizedString("Datafield", comment: "Garmin settings: datafield picker"), selection: $model.settings.datafield) {
+                Text(LocalizedString("None", comment: "Garmin settings: no datafield")).tag(GarminDatafield.none)
+                ForEach(GarminDatafield.selectableCases) { Text($0.displayName).tag($0) }
+            }
+            SettingDescription(text: Text(model.settings.datafield == .loopgraph
+                ? LocalizedString("LoopGraph isn't in the Connect IQ store. You build and install it yourself.", comment: "Garmin settings: datafield description, LoopGraph")
+                : LocalizedString("The datafield you use in activities.", comment: "Garmin settings: datafield description"))) {
+                GarminHelpView(
+                    title: LocalizedString("Datafield", comment: "Garmin datafield help: title"),
+                    paragraphs: [
+                        LocalizedString("Install Trio or Swissalpine from the Connect IQ store, then add it to an activity's data screens on the watch.", comment: "Garmin datafield help: installing")
+                    ]
+                )
+            }
+        } header: {
+            Text(LocalizedString("Datafield", comment: "Garmin settings: datafield section"))
+        }
+    }
+
+    /// What the chosen watchface, watch app and datafield read. The watchface counts even while
     /// Send to Watchface is off, so the settings don't vanish during a switch.
     private var content: GarminPayloadContent { model.settings.payloadContent }
 
@@ -231,32 +303,51 @@ struct GarminSettingsView: View {
                     ForEach(GarminGlucoseColorScheme.allCases) { Text($0.displayName).tag($0) }
                 }
             }
+            SettingDescription(text: Text(content.contains(.colorScheme)
+                ? LocalizedString("The extra values and glucose colors your watch shows.", comment: "Garmin settings: display description")
+                : LocalizedString("The extra values your watch shows.", comment: "Garmin settings: display description, no glucose colors"))) {
+                GarminHelpView(title: LocalizedString("Display", comment: "Garmin display help: title"), paragraphs: displayHelp)
+            }
         } header: {
             Text(LocalizedString("Display", comment: "Garmin settings: display section"))
-        } footer: {
-            if content.contains(.attributes) {
-                Text(String(
-                    format: LocalizedString("Primary and Secondary Value show on %@.", comment: "Garmin settings: display footer, the watch apps that show them"),
-                    ListFormatter.localizedString(byJoining: attributeApps)
-                ))
-            }
         }
     }
 
-    /// The chosen watchface and datafields that show the Primary and Secondary Value.
+    /// Names only the chosen apps that read these settings.
+    private var displayHelp: [String] {
+        var paragraphs: [String] = []
+        let apps = attributeApps
+        if !apps.isEmpty {
+            paragraphs.append(String(
+                format: LocalizedString("Primary and Secondary Value show on %@.", comment: "Garmin display help: the watch apps that show them"),
+                ListFormatter.localizedString(byJoining: apps)
+            ))
+        }
+        if content.contains(.colorScheme) {
+            paragraphs.append(LocalizedString("For Glucose Colors, Static uses one color each for low, in range and high. Dynamic shades glucose gradually from low, through your target, to high.", comment: "Garmin display help: glucose colors"))
+        }
+        return paragraphs
+    }
+
+    /// The chosen apps that get data and show the Primary and Secondary Value.
     private var attributeApps: [String] {
         var apps: [String] = []
         let watchface = model.settings.watchface
-        if watchface.payloadContent.contains(.attributes) {
-            apps.append(String(format: LocalizedString("%@ (watchface)", comment: "Garmin settings: a watchface in the display footer"), watchface.displayName))
+        if model.settings.isWatchfaceDataEnabled, watchface.payloadContent.contains(.attributes) {
+            apps.append(String(format: LocalizedString("%@ (watchface)", comment: "Garmin settings: a watchface in the display help"), watchface.displayName))
         }
-        for datafield in model.settings.datafields where datafield.payloadContent.contains(.attributes) {
-            apps.append(String(format: LocalizedString("%@ (datafield)", comment: "Garmin settings: a datafield in the display footer"), datafield.displayName))
+        let watchApp = model.settings.watchApp
+        if model.settings.isWatchAppEnabled, watchApp.payloadContent.contains(.attributes) {
+            apps.append(String(format: LocalizedString("%@ (watch app)", comment: "Garmin settings: a watch app in the display help"), watchApp.displayName))
+        }
+        let datafield = model.settings.datafield
+        if datafield.payloadContent.contains(.attributes) {
+            apps.append(String(format: LocalizedString("%@ (datafield)", comment: "Garmin settings: a datafield in the display help"), datafield.displayName))
         }
         return apps
     }
 
-    /// Its own section: one feature, its settings and its own note, shown only when a
+    /// Its own section: one feature, its settings and its own help, shown only when a
     /// chosen app reads the time in range. Period and Range show only while it's on.
     private var timeInRangeSection: some View {
         Section {
@@ -271,10 +362,17 @@ struct GarminSettingsView: View {
                     }
                 }
             }
+            SettingDescription(text: Text(LocalizedString("How much of the time your glucose was in range.", comment: "Garmin settings: time in range description"))) {
+                GarminHelpView(
+                    title: LocalizedString("Time in Range", comment: "Garmin time in range help: title"),
+                    paragraphs: [
+                        LocalizedString("The watch shows the share of readings below, in and above the range.", comment: "Garmin time in range help: what it shows"),
+                        LocalizedString("Today starts at midnight. Past 24 Hours covers the last 24 hours. The Extended range has a lower low limit than Standard.", comment: "Garmin time in range help: period and range")
+                    ]
+                )
+            }
         } header: {
             Text(LocalizedString("Time in Range", comment: "Garmin settings: time in range section"))
-        } footer: {
-            Text(LocalizedString("The share of glucose readings below, in and above the range.", comment: "Garmin settings: time in range footer"))
         }
     }
 }
