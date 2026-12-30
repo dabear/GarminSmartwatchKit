@@ -616,9 +616,10 @@ import Testing
     }
 
     @Test("Each watch app reads only its own part of the payload; the settings count the chosen watchface, watch app and datafields") func payloadContent() {
-        for watchface in GarminWatchface.allCases {
+        for watchface in GarminWatchface.selectableCases {
             #expect(watchface.payloadContent == [.attributes, .colorScheme])
         }
+        #expect(GarminWatchface.none.payloadContent.isEmpty)
         for watchApp in GarminWatchApp.allCases {
             #expect(watchApp.payloadContent == [.attributes, .colorScheme])
         }
@@ -637,11 +638,16 @@ import Testing
         #expect(settings.payloadContent.isDisjoint(with: [.forecast, .timeInRange]))
         settings.isWatchAppEnabled = true
         #expect(settings.chosenApps == [.watchface(.trio), .watchApp(.complication)])
+        settings.watchface = .none
+        #expect(settings.chosenApps == [.watchApp(.complication)])
+        settings.isWatchAppEnabled = false
+        #expect(settings.payloadContent.isEmpty, "Nothing chosen reads the display settings")
     }
 
     @Test("Complication and Trio-WatchControls are the watch apps, with their app IDs and what they get; neither is a watchface")
     func watchApps() {
-        #expect(GarminWatchface.allCases == [.trio, .swissalpine])
+        #expect(GarminWatchface.selectableCases == [.trio, .swissalpine])
+        #expect(GarminWatchface.none.watchfaceUUID == nil)
         #expect(GarminWatchApp.allCases == [.complication, .watchControls])
         #expect(GarminWatchApp.selectableCases == [.complication], "WatchControls waits until commands are connected")
         #expect(GarminWatchApp.complication.appUUID == UUID(uuidString: "0986fd19-604b-4bcb-a931-6f8621738682"))
@@ -660,7 +666,7 @@ import Testing
         let settings = try JSONDecoder().decode(GarminWatchSettings.self, from: saved)
         #expect(settings.watchApp == .complication)
         #expect(settings.isWatchAppEnabled == gotData)
-        #expect(settings.watchface == .trio, "The default, without data: there was no watchface")
+        #expect(settings.watchface == .none, "There was no watchface")
         #expect(settings.isWatchfaceDataEnabled == false)
         #expect(settings.datafield == .swissalpine)
         #expect(try JSONDecoder().decode(GarminWatchSettings.self, from: JSONEncoder().encode(settings)) == settings, "Only once")

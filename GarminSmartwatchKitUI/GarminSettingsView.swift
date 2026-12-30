@@ -203,21 +203,24 @@ struct GarminSettingsView: View {
     private var watchfaceSection: some View {
         Section {
             Picker(LocalizedString("Watchface", comment: "Garmin settings: watchface picker"), selection: $model.settings.watchface) {
-                ForEach(GarminWatchface.allCases) { Text($0.displayName).tag($0) }
+                Text(LocalizedString("None", comment: "Garmin settings: no watchface")).tag(GarminWatchface.none)
+                ForEach(GarminWatchface.selectableCases) { Text($0.displayName).tag($0) }
             }
             .onChange(of: model.settings.watchface) { oldValue, newValue in
                 guard oldValue != newValue else { return }
                 model.settings.isWatchfaceDataEnabled = false
-                confirmingWatchfaceSwitch = true
+                confirmingWatchfaceSwitch = newValue != .none
             }
-            Toggle(LocalizedString("Send to Watchface", comment: "Garmin settings: watchface data toggle"), isOn: $model.settings.isWatchfaceDataEnabled)
-            SettingDescription(text: Text(LocalizedString("The watchface that shows your glucose.", comment: "Garmin settings: watchface description"))) {
+            if model.settings.watchface != .none {
+                Toggle(LocalizedString("Send to Watchface", comment: "Garmin settings: watchface data toggle"), isOn: $model.settings.isWatchfaceDataEnabled)
+            }
+            SettingDescription(text: Text(LocalizedString("The watchface that shows your glucose. Choose None if you use a different one.", comment: "Garmin settings: watchface description"))) {
                 GarminHelpView(
                     title: LocalizedString("Watchface", comment: "Garmin watchface help: title"),
                     paragraphs: [
-                        LocalizedString("Trio and Swissalpine are Connect IQ watchfaces. Both show your glucose and the values chosen under Display.", comment: "Garmin watchface help: the two watchfaces"),
+                        LocalizedString("Install Trio or Swissalpine from the Connect IQ store first. Both show your glucose and the values chosen under Display.", comment: "Garmin watchface help: the two watchfaces"),
                         LocalizedString("After choosing another one here, switch the watchface on the watch too. Sending waits until you say it's done.", comment: "Garmin watchface help: switching"),
-                        LocalizedString("If you use neither, turn off Send to Watchface.", comment: "Garmin watchface help: neither")
+                        LocalizedString("To see glucose on another watchface, choose Trio Complication under Watch App.", comment: "Garmin watchface help: another watchface")
                     ]
                 )
             }
@@ -249,7 +252,8 @@ struct GarminSettingsView: View {
             }
             SettingDescription(text: Text(LocalizedString("One app at a time, alongside any watchface.", comment: "Garmin settings: watch app description"))) {
                 GarminHelpView(title: LocalizedString("Watch App", comment: "Garmin watch app help: title"), paragraphs: [
-                    LocalizedString("Complication puts the values in any watchface's complications.", comment: "Garmin watch app help: Complication"),
+                    LocalizedString("Trio Complication shows glucose in a complication, a small data spot on your watchface.", comment: "Garmin watch app help: what Complication does"),
+                    LocalizedString("Install it from the Connect IQ store, then add it to your watchface on the watch. Not every watchface allows this.", comment: "Garmin watch app help: setting up Complication"),
                     LocalizedString("Sending to a watchface as well may use more battery.", comment: "Garmin watch app help: battery")
                 ])
             }
@@ -264,12 +268,13 @@ struct GarminSettingsView: View {
                 Text(LocalizedString("None", comment: "Garmin settings: no datafield")).tag(GarminDatafield.none)
                 ForEach(GarminDatafield.selectableCases) { Text($0.displayName).tag($0) }
             }
-            SettingDescription(text: Text(LocalizedString("The datafield you use in activities.", comment: "Garmin settings: datafield description"))) {
+            SettingDescription(text: Text(model.settings.datafield == .loopgraph
+                ? LocalizedString("LoopGraph isn't in the Connect IQ store. You build and install it yourself.", comment: "Garmin settings: datafield description, LoopGraph")
+                : LocalizedString("The datafield you use in activities.", comment: "Garmin settings: datafield description"))) {
                 GarminHelpView(
                     title: LocalizedString("Datafield", comment: "Garmin datafield help: title"),
                     paragraphs: [
-                        LocalizedString("Choose one datafield, or none. Two on the same activity would record every value twice.", comment: "Garmin datafield help: one at a time"),
-                        LocalizedString("LoopGraph isn't in the Connect IQ store: build it from its source and install it on the watch yourself.", comment: "Garmin datafield help: LoopGraph")
+                        LocalizedString("Install Trio or Swissalpine from the Connect IQ store, then add it to an activity's data screens on the watch.", comment: "Garmin datafield help: installing")
                     ]
                 )
             }
@@ -311,23 +316,24 @@ struct GarminSettingsView: View {
     /// Names only the chosen apps that read these settings.
     private var displayHelp: [String] {
         var paragraphs: [String] = []
-        if content.contains(.attributes) {
+        let apps = attributeApps
+        if !apps.isEmpty {
             paragraphs.append(String(
                 format: LocalizedString("Primary and Secondary Value show on %@.", comment: "Garmin display help: the watch apps that show them"),
-                ListFormatter.localizedString(byJoining: attributeApps)
+                ListFormatter.localizedString(byJoining: apps)
             ))
         }
         if content.contains(.colorScheme) {
-            paragraphs.append(LocalizedString("Glucose Colors: Static uses one color each for low, in range and high. Dynamic shades glucose gradually from low, through your target, to high.", comment: "Garmin display help: glucose colors"))
+            paragraphs.append(LocalizedString("For Glucose Colors, Static uses one color each for low, in range and high. Dynamic shades glucose gradually from low, through your target, to high.", comment: "Garmin display help: glucose colors"))
         }
         return paragraphs
     }
 
-    /// The chosen watchface, watch app and datafield that show the Primary and Secondary Value.
+    /// The chosen apps that get data and show the Primary and Secondary Value.
     private var attributeApps: [String] {
         var apps: [String] = []
         let watchface = model.settings.watchface
-        if watchface.payloadContent.contains(.attributes) {
+        if model.settings.isWatchfaceDataEnabled, watchface.payloadContent.contains(.attributes) {
             apps.append(String(format: LocalizedString("%@ (watchface)", comment: "Garmin settings: a watchface in the display help"), watchface.displayName))
         }
         let watchApp = model.settings.watchApp
@@ -361,7 +367,7 @@ struct GarminSettingsView: View {
                     title: LocalizedString("Time in Range", comment: "Garmin time in range help: title"),
                     paragraphs: [
                         LocalizedString("The watch shows the share of readings below, in and above the range.", comment: "Garmin time in range help: what it shows"),
-                        LocalizedString("Period is the time counted: Today starts at midnight, Past 24 Hours is the last 24 hours. Range sets what counts as in range: Extended has a lower low limit than Standard.", comment: "Garmin time in range help: period and range")
+                        LocalizedString("Today starts at midnight. Past 24 Hours covers the last 24 hours. The Extended range has a lower low limit than Standard.", comment: "Garmin time in range help: period and range")
                     ]
                 )
             }

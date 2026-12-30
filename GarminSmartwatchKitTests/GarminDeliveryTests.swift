@@ -100,9 +100,10 @@ final class DeliveryRig {
     let trioFieldUUID = GarminDatafield.trio.datafieldUUID!
 
     /// Complication as the watch app, no watchface, and the Swissalpine datafield on both devices unless
-    /// told otherwise. With `watchface`, that watchface instead of Complication.
+    /// told otherwise. With `watchface`, that watchface instead of Complication, or next to it.
     init(
         watchface: GarminWatchface? = nil,
+        withComplication: Bool = false,
         isAppEnabled: Bool = true,
         datafield: GarminDatafield = .swissalpine,
         devices: [Int] = [0, 1]
@@ -113,7 +114,9 @@ final class DeliveryRig {
         if let watchface {
             settings.watchface = watchface
             settings.isWatchfaceDataEnabled = isAppEnabled
+            settings.isWatchAppEnabled = withComplication
         } else {
+            settings.watchface = .none
             settings.isWatchfaceDataEnabled = false
             settings.watchApp = .complication
             settings.isWatchAppEnabled = isAppEnabled
@@ -227,6 +230,31 @@ final class DeliveryRig {
         let datafield = try #require(rig.sends(to: rig.swissalpineUUID).first?.message as? [[String: Any]])
         #expect(Set(datafield[0].keys) == ["sgv", "direction", "displayPrimaryAttributeChoice", "displaySecondaryAttributeChoice"])
         #expect(datafield.count == 1, "SwissAlpine's datafield shows the newest reading only")
+    }
+
+    @Test("A watchface and Complication together each get their own data; None stops only the watchface")
+    func watchfaceAndComplication() throws {
+        let rig = DeliveryRig(watchface: .trio, withComplication: true, datafield: .none, devices: [0])
+        let faceUUID = try #require(GarminWatchface.trio.watchfaceUUID)
+        #expect(Set(rig.spy.registeredApps.map(\.appUUID)) == [faceUUID, rig.complicationUUID])
+        #expect(rig.manager.chosenApp(for: faceUUID) == .watchface(.trio))
+        #expect(rig.manager.chosenApp(for: rig.complicationUUID) == .watchApp(.complication))
+
+        rig.manager.broadcastWatchStateData(fullState())
+        #expect(rig.spy.sent.count == 2)
+        let face = try #require(rig.sends(to: faceUUID).first?.message as? [[String: Any]])
+        let complication = try #require(rig.sends(to: rig.complicationUUID).first?.message as? [[String: Any]])
+        #expect(face.count == 1, "The Trio watchface shows the newest reading only")
+        #expect(complication.count == 2, "Complication gets the history too")
+
+        var settings = rig.manager.settings
+        settings.watchface = .none
+        settings.isWatchfaceDataEnabled = false
+        rig.manager.settings = settings
+        #expect(rig.manager.chosenApp(for: faceUUID) == nil)
+        rig.manager.broadcastWatchStateData(fullState(sgv: 118))
+        #expect(rig.sends(to: faceUUID).count == 1, "Nothing more to the watchface")
+        #expect(rig.sends(to: rig.complicationUUID).count == 2)
     }
 
     @Test("Changing the datafield registers the new one and stops sending to the old one")
